@@ -174,6 +174,7 @@ public static class NarrateEntry
         {
             SubtitleReplay.Arm();
             yield return PreloadOutfit(app);
+            SharedSlots.Remember();
             var env = EnvironmentManager.Instance == null ? new GameObject("VisitNarrateEnv").AddComponent<EnvironmentManager>() : null;
             TexturePin.Apply();
             NarrateShowError.Last = null;
