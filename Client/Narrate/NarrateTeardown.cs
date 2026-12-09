@@ -107,6 +107,7 @@ public static class NarrateHideGuard
         }
         nc._game = null;
         nc._gameWorld = null;
+        SharedSlots.Restore();
         Plugin.Instance.StartCoroutine(UnloadScenes());
     }
 
@@ -132,6 +133,7 @@ public static class NarrateHideGuard
     {
         Task task = TarkovApplication.NarrateController.Scenes.UnloadAll();
         while (!task.IsCompleted) yield return null;
+        SharedSlots.Restore();
         AmbientGuard.Clear();
         try { DecalGuard.RebuildRemaining(); }
         catch (Exception e) { Plugin.Log.LogWarning("[narrate] Failed to rebuild static decal buffers after visit: " + e.Message); }
