@@ -52,6 +52,7 @@ public static class ChapterTab
         var panelT = part.transform.Find("MainQuestPanel"); var panel = panelT != null ? panelT.gameObject : null; if (panel != null) panel.SetActive(false);
         if (side != null) side.onValueChanged.AddListener(on => { if (on && regular.SpawnedObject != null) regular.SpawnedObject.isOn = true; });
         if (ops != null) ops.onValueChanged.AddListener(on => { if (on && daily.SpawnedObject != null) daily.SpawnedObject.isOn = true; });
+        Exclusive(regular.SpawnedObject, daily.SpawnedObject);
         if (story != null) story.onValueChanged.AddListener(on =>
         {
             screen._tasksPanel.gameObject.SetActive(!on);
@@ -104,6 +105,13 @@ public static class ChapterTab
         (t.GetComponent<LayoutElement>() ?? t.gameObject.AddComponent<LayoutElement>()).ignoreLayout = true;
         var r = ((RectTransform)t).Stretch(); r.pivot = new Vector2(0.5f, 0.5f);
         r.offsetMax = new Vector2(0, -50);
+    }
+
+    static void Exclusive(Toggle a, Toggle b)
+    {
+        if (a == null || b == null) return;
+        a.onValueChanged.AddListener(on => { if (on && b.isOn) b.SetIsOnWithoutNotify(false); });
+        b.onValueChanged.AddListener(on => { if (on && a.isOn) a.SetIsOnWithoutNotify(false); });
     }
 
     static Toggle Wire(Transform bar, string path, ToggleGroup group, string captionKey, int fontSize)
