@@ -1,0 +1,78 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    VisitAPI 5.0 客户端插件（BepInEx 6 / IL2CPP，EFT 1.3）：只补原生做不到 / 没有入口的部分，各功能见 Plugin.cs 开头。
+
+    ⚠️ TargetFramework 必须是 net10.0。照 net6.0 编会撞 CS1705：游戏里的 BepInEx 6.0.0-be.61 引的 System.Runtime 是 10.0.0.0。
+    ⚠️ 不带 -p:SkipDeploy=true 编译会把 DLL 直接拷进游戏的插件目录（见最下面的 Deploy）。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>VisitAPI.Client</AssemblyName>
+    <RootNamespace>VisitAPI.Client</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <!-- ⚠️ Debug 配置也要开优化：不开的话运行时一点不优化，每帧跑的代码慢约 10 倍 -->
+    <Optimize>true</Optimize>
+    <Version>1.4.0</Version>
+    <GameDir Condition="'$(GameDir)' == ''">D:\SPT</GameDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="$(GameDir)\BepInEx\core\BepInEx.Core.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\core\BepInEx.Unity.IL2CPP.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\core\Il2CppInterop.Runtime.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\core\Il2CppInterop.Common.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\interop\Il2Cppmscorlib.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.CoreModule.dll" Private="false" />
+    <!-- BoxCollider / Collider：触发盒子要它 -->
+    <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.PhysicsModule.dll" Private="false" />
+    <!-- EFT.GameWorld / EFT.Interactive.ExperienceTrigger（任务触发区）/ EFT.Player -->
+    <Reference Include="$(GameDir)\BepInEx\interop\Assembly-CSharp.dll" Private="false" />
+    <!-- Comfort.Common.Singleton<GameWorld>：判断在不在战局、在哪张图 -->
+    <Reference Include="$(GameDir)\BepInEx\interop\Comfort.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\interop\Comfort.Unity.dll" Private="false" />
+    <!-- SPT 的客户端通道：RequestHandler.GetJson 用它和服务端说话（响应是压缩过的，不能自己拿 HttpClient 直连） -->
+    <Reference Include="$(GameDir)\BepInEx\plugins\sptushonka\SPTushonka.Common.dll" Private="false" />
+    <!-- 对话背景：钩 TraderDialogWindow.Redraw（Harmony），在对话窗口后面垫图片 / 视频 -->
+    <Reference Include="$(GameDir)\BepInEx\core\0Harmony.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.UI.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.UIModule.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.VideoModule.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.ImageConversionModule.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.AudioModule.dll" Private="false" />
+    <!-- EFT 的 UI 窗口（TraderDialogWindow 等）继承 Odin 的 SerializedMonoBehaviour，编译期要能看到基类 -->
+    <Reference Include="$(GameDir)\BepInEx\interop\Sirenix.Serialization.dll" Private="false" />
+    <!-- AI 队友队伍栏：原生控件的 BindableState 在这个程序集里 -->
+    <Reference Include="$(GameDir)\BepInEx\interop\Diz.Binding.dll" Private="false" />
+    <!-- 剧情刷兵：导航网格取点（NavMesh.SamplePosition） -->
+    <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.AIModule.dll" Private="false" />
+    <!-- 导航网格接口的签名里带 float3（Unity.Mathematics）；旧版游戏没有这个程序集，所以有才引 -->
+    <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.MathematicsModule.dll" Private="false" Condition="Exists('$(GameDir)\BepInEx\interop\UnityEngine.MathematicsModule.dll')" />
+    <!-- 旁白框：字幕框里的文字（TMP_Text）和点击 / 空格（UnityEngine.Input） -->
+    <Reference Include="$(GameDir)\BepInEx\interop\Unity.TextMeshPro.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.InputLegacyModule.dll" Private="false" />
+    <!-- 任务门 `done <条件id>`：QuestStatusData.CompletedConditions 是 HashSet，在这个程序集里 -->
+    <Reference Include="$(GameDir)\BepInEx\interop\Il2CppSystem.Core.dll" Private="false" />
+    <!-- 计时区的绿色倒计时框：GameUI 继承 MonoBehaviourSingleton<T>，那个基类在 CoreServices 里 -->
+    <Reference Include="$(GameDir)\BepInEx\interop\CoreServices.dll" Private="false" />
+    <!-- 事件刷兵冲玩家：把 Player 当 IPlayer 传给 BotsGroup，编译器要看全 Player 的接口（IDissonancePlayer 在这里） -->
+    <Reference Include="$(GameDir)\BepInEx\interop\DissonanceVoip.dll" Private="false" />
+    <!-- AI 队友跟着走时自己打针：伤情等级 ETagStatus（重伤 / 濒死）在这里 -->
+    <Reference Include="$(GameDir)\BepInEx\interop\PlayerEnums.dll" Private="false" />
+    <!-- AI 队友外观：照原生刷兵补加载模型包，加载优先级 JobYieldPriority.General（YieldDelegate）在这里 -->
+    <Reference Include="$(GameDir)\BepInEx\interop\Diz.Jobs.dll" Private="false" />
+    <!-- 作者自制 3D 场景：AssetBundle.LoadFromFileAsync（EFT 自己加载包也这么写） -->
+    <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.AssetBundleModule.dll" Private="false" />
+    <!-- 藏身处角色：人体模特的动作控制器（Animator / RuntimeAnimatorController） -->
+    <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.AnimationModule.dll" Private="false" />
+  </ItemGroup>
+
+  <Target Name="Deploy" AfterTargets="Build" Condition="Exists('$(GameDir)\BepInEx') And '$(SkipDeploy)' != 'true'">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(GameDir)\BepInEx\plugins\VisitAPI" />
+    <Message Importance="high" Text="已部署: VisitAPI.Client.dll -> $(GameDir)\BepInEx\plugins\VisitAPI" />
+  </Target>
+
+</Project>

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AssemblyName>dlgconvert</AssemblyName>
+    <RootNamespace>VisitAPI.DlgConvert</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- 4.1.6 剧本 → 5.0 写法的命令行转换工具，不进运行时，也不引 SPT 的任何东西；除 Program.cs 外的源码编辑器（VisitAPI.Script）也链 -->
+  </PropertyGroup>
+
+  <!-- 报错 / 警告出中文还是英文：和编译器、编辑器共用一份（编辑器的 VisitAPI.Script 已经从编译器目录链了它，这里的目录里没有这个文件，不会重复） -->
+  <ItemGroup>
+    <Compile Include="..\..\Compiler\Lang.cs" Link="Lang.cs" />
+  </ItemGroup>
+
+</Project>

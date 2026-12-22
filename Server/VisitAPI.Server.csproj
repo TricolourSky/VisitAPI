@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AssemblyName>VisitAPI-Server</AssemblyName>
+    <RootNamespace>VisitAPI.Server</RootNamespace>
+    <Version>1.4.0</Version>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+
+    <SptDir Condition="'$(SptDir)' == ''">D:\SPT\SPT_Runtime</SptDir>
+    <ModDir>$(SptDir)\user\mods\VisitAPI-Server</ModDir>
+  </PropertyGroup>
+
+  <!--
+    引官方 NuGet 包（12/23/26 起；包叫 SPTushonka.*，里面的 DLL 还叫 SPTarkov.*），照最低支持版本 5.0.0 编。
+    ⚠️ .NET 只肯绑定「不低于引用版本」的程序集：别随手把版本调高，不然装在旧一点的 5.0.x 上直接加载失败。
+    ExcludeAssets=runtime：只拿来编译，运行时用服务端自己那份。
+  -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="SPTushonka.Server.Core" Version="5.0.0" ExcludeAssets="runtime" />
+    <PackageReference Include="SPTushonka.DI" Version="5.0.0" ExcludeAssets="runtime" />
+    <PackageReference Include="SPTushonka.Common" Version="5.0.0" ExcludeAssets="runtime" />
+    <!-- 补丁一律直接用 Harmony 挂（SPT 的 AbstractPatch.Enable 会静默跳过，见 Shared.Hook） -->
+    <PackageReference Include="HarmonyX" Version="2.16.1" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+  <!-- 24 位 id 和编译器用同一份算法（Ids.Make）：编译器的源文件只链接进来编译，不改它 -->
+  <ItemGroup>
+    <Compile Include="..\Compiler\Ids.cs" Link="Shared\Ids.cs" />
+  </ItemGroup>
+
+  <!--
+    ⚠️ 不带 -p:SkipDeploy=true 编译会把 DLL 直接拷进游戏的服务端模组目录。
+    只拷 DLL：内容包由编辑器保存剧本时编出来（packs\<包名>\），不在这里拷。
+  -->
+  <Target Name="Deploy" AfterTargets="Build" Condition="'$(SkipDeploy)' != 'true'">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ModDir)" />
+    <Message Importance="high" Text="已部署: VisitAPI-Server.dll -> $(ModDir)（内容包不动）" />
+  </Target>
+
+</Project>

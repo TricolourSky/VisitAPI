@@ -1,68 +1,125 @@
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
-using EFT;
-using HarmonyLib;
+using BepInEx.Unity.IL2CPP;
+using Il2CppInterop.Runtime.Injection;
 using UnityEngine;
-using VisitAPI.Dialog;
-using VisitAPI.Native;
 
-namespace VisitAPI;
+namespace VisitAPI.Client;
 
-[BepInPlugin("com.sora.visitapi", "VisitAPI", Version)]
-[BepInDependency("me.sol.sain", BepInDependency.DependencyFlags.SoftDependency)]           // 10-17 护卫不撤离的补丁按名字找 SAIN 的类型：SAIN 先加载，没装就不挂
-public class Plugin : BaseUnityPlugin
+/// VisitAPI 5.0 客户端插件入口（BepInEx 6 / IL2CPP，EFT 1.3）。剧情骨架（对话状态机、任务、章节、日记、变量）是原生的，由服务端把数据放进原生表；插件只补原生做不到 / 没有入口的部分：
+/// 自定义坐标的触发点（RaidTriggers 等）、自定义商人的访问入口（VisitPatches / VisitLoading / ChapterTalkButton / DialogStartRouter / TalkBadge）、对话的表现（DialogueBackdrop / DialogueAudio / DialogueScene / NarrationBox / ChoiceWindow）、AI 队友和战局 NPC（Escort* / RaidNpcs / NpcTalk）、藏身处角色（HideoutCast / PoseRig）。
+/// 每个功能一个类，各自挂补丁、各自兜住异常，挂不上只影响它自己（见 ApplyPatches）。
+[BepInPlugin(Guid, "TricolourSky-VisitAPI", "1.4.0")]
+public sealed class Plugin : BasePlugin
 {
-    public const string Version = "1.3.7";
-    public static Plugin Instance;
-    public static ManualLogSource Log;
-    // 09-25 SORA：BepInEx 设置页只留剧情页的三个个人偏好。其余（访问画面的 7 个调参项、2 个调试热键、访问按钮偏移、界面语言、
-    // 三个 1.1 功能开关）全部去掉，固定成原来的默认值：画面按 1.1 定好的效果、界面语言跟随游戏、1.1 的角标 / 邀请信永远开着。
-    // 10-01 例外：[Badge] 的两个开关放回来——GitHub 卡顿 issue 里用户靠 HandoverBadge=false 关掉最重的上交检查保帧数，
-    // 0925 精简把开关删掉后他的设置失效、卡顿回归。键名照 1.3.3 原样，老配置文件直接生效；关掉 = 角标连同它的检查一起停
-    public static ConfigEntry<bool> ShowUnstarted;
-    public static ConfigEntry<float> CustomChapterOrder;
-    public static ConfigEntry<bool> HideStory;
-    public static ConfigEntry<bool> CallBadge;
-    public static ConfigEntry<bool> HandoverBadge;
-    /// 10-17：整个插件共用这一个 Harmony 实例（DynamicMapsHidden 进战局后才挂补丁，也用它）
-    internal static Harmony Harmony;
+    /// ⚠️ 三处必须一样：这里、服务端 ModMetadata、SP MOD 页面上填的。设置文件也按它起名（BepInEx\config\com.sora.visitapi.cfg）。
+    public const string Guid = "com.sora.visitapi";
 
-    void Awake()
+    internal static ManualLogSource L;
+    internal static ConfigEntry<bool> Verbose;
+    internal static ConfigEntry<float> SpawnCheckDelay;
+    internal static ConfigEntry<float> SpawnCheckDistance;
+    internal static ConfigEntry<float> VoiceVolume;
+    internal static ConfigEntry<float> BgmVolume;
+    internal static ConfigEntry<bool> Scenes;
+
+    public override void Load()
     {
-        Instance = this;
-        Log = base.Logger;
-        ShowUnstarted = Config.Bind("Chapter", "ShowUnstartedChapters", false, "剧情页显示未开始的章节 | Show unstarted chapters");
-        CustomChapterOrder = Config.Bind("Chapter", "CustomChapterOrder", 100f,
-            "自制章节在剧情页的排序位次，小的在前（章节包里自己写了 order 的以包为准）。原版 1.1 章节固定是 1～9，默认 100 排在它们后面 | Sort position of custom chapters on the story page, smaller first (a chapter pack's own order wins). Official 1.1 chapters are fixed at 1-9; the default 100 places custom chapters after them");
-        HideStory = Config.Bind("Chapter", "HideStoryQuestsInLists", true, "剧情任务不进普通任务列表 | Hide story quests in regular lists");
-        CallBadge = Config.Bind("Badge", "CallBadge", true, "商人头上的金色电话角标；关掉连同它的检查一起停 | Gold call badge on traders; off also skips its checks");
-        HandoverBadge = Config.Bind("Badge", "HandoverBadge", true, "商人头上的可上交角标；这项检查最重，商人页面卡顿可先关它 | Hand-over badge on traders; heaviest check - turn off first if the trader screen stutters");
-        Loc.GameCulture = () => LocalizationManager.Instance?.Culture;
-        // .dlg 解析警告在插件里只进日志（DialogLoader），日志默认英文（SORA 09-25）——固定取英文那段；编辑器那边照旧按自己的语言设置
-        DlgLoc.Picker = (zh, en) => en;
-        Harmony = new Harmony("com.sora.visitapi");
-        VisitPatches.ApplyAll(Harmony);
-        QuestFlags.Prefetch();
-        QuestZones.Prefetch();
+        L = Log;
+        Verbose = Config.Bind("General", "Verbose", false,
+            "Write detailed diagnostic lines: every trigger zone as it is created and which quest gate it waits for, AI teammate status every 10 s, "
+            + "companion path patches, and extra dialogue / menu details. Leave off unless you are reporting a problem.");
+
+        // 做成配置项是因为「多久算过场结束」没有可靠的程序信号可查（找不到可读的过场状态位，出生动画里也会移动好几米）；两个条件同时满足才补检。
+        SpawnCheckDelay = Config.Bind("Triggers", "SpawnCheckDelaySeconds", 20f,
+            "How long after entering a raid before zones the player already stands in are fired. "
+            + "Raise it if a chapter starts during the spawn cutscene.");
+        SpawnCheckDistance = Config.Bind("Triggers", "SpawnCheckDistanceMeters", 10f,
+            "How far the player must move from the spawn point before those zones are fired. "
+            + "The get-up animation alone moves a few metres, so keep this above that.");
+
+        // 音量再乘游戏自己的音量滑条；3D 场景出问题时关掉 = 一律 2D 背景
+        VoiceVolume = Config.Bind("Dialogue", "VoiceVolume", 1f, "Volume of dialogue voice lines (0-1), on top of the game's own sliders.");
+        BgmVolume = Config.Bind("Dialogue", "BgmVolume", 0.5f, "Volume of dialogue background music (0-1), on top of the game's music slider.");
+        Scenes = Config.Bind("Dialogue", "Scenes", true, "Load author-made 3D scenes when visiting a trader. Turn off to always use 2D backgrounds.");
+
+        L.LogInfo("VisitAPI 5.0 client loaded (IL2CPP): raid / hideout triggers, visit entries, dialogue presentation, AI teammates.");
+        ZoneSource.Prefetch();
+        MediaSource.Prefetch();
         StorySpawns.Prefetch();
-        InviteWatcher.Start();
-        RetailDialogs.Prefetch();   // 10-24：零售对话表 12 MB 在后台先扫一遍，第一次开对话 / 访问不再当场卡一下
-        VisitConsole.Register();   // 09-24：游戏控制台里的 visit_setvar / visit_getvar / visit_rescan
+        LockedTraderHide.Prefetch();
+        TalkBadge.Prefetch();
+        ChoiceWindow.Prefetch();
+        StoryHints.Prefetch();
+        RaidNpcs.Prefetch();
+        DialogueEffects.Prefetch();   // 对话结束的身体效果
+        DialogueScene.Prefetch();
+        DialogueGates.Prefetch();   // 对话选项的门
+        VisitTabs.Prefetch();       // 访问页的 tab
+        ScreenJump.Prefetch();      // @services 跳转
+        TimedTasks.Prefetch();      // 包里的任务表（定时任务只替这些接；成功不打日志）
+        HideoutCast.Prefetch();     // 藏身处角色
+        ApplyPatches(new HarmonyLib.Harmony(Guid));
+        AttachWatcher();
+        EscortFollow.Hook();
     }
 
-    // 09-28 SORA：日志只在出问题时打，正常流程一条不写。兜底路径里捕获的异常同一处只报一次，免得每帧 / 每次刷新刷屏
-    static readonly System.Collections.Generic.HashSet<string> _warnedOnce = new();
-
-    public static void WarnOnce(string key, string message)
+    /// 各功能自己的 Harmony 补丁（每个功能一个类，挂不上只影响它自己，各自报错）
+    static void ApplyPatches(HarmonyLib.Harmony harmony)
     {
-        lock (_warnedOnce) if (!_warnedOnce.Add(key)) return;
-        Log.LogWarning(message);
+        DialoguePatches.Apply(harmony);
+        DialogueTextPatches.Apply(harmony);
+        DialogStartPatches.Apply(harmony);
+        StartMissionPatches.Apply(harmony);
+        TimedTasks.Apply(harmony);
+        VisitPatches.Apply(harmony);
+        VisitLoading.Apply(harmony);
+        LockedTraderHide.Apply(harmony);
+        InputGuard.Apply(harmony);
+        TriggerOnce.Apply(harmony);
+        TriggerQuest.Apply(harmony);        // 战局任务动作按 F
+        DialogEndFallback.Apply(harmony);
+        DialogRefresh.Apply(harmony);       // 改状态类选项点完当场消失
+        TalkBadge.Apply(harmony);
+        ChoiceWindow.Apply(harmony);
+        EscortParty.Apply(harmony);
+        EscortGuard.Apply(harmony);
+        EscortCommands.Apply(harmony);
+        EscortHop.Apply(harmony);   // 队友用原生动作跳下 / 翻过玩家走过的断口
+        EscortCombat.Apply(harmony);   // 队友边跟边打，玩家开枪打的人告诉它们
+        RaidNpcs.Apply(harmony);
+        NpcGuard.Apply(harmony);
+        DialogueAudio.Apply(harmony);
+        DialogueScene.Apply(harmony);
+        ZoneVoice.Apply(harmony);
+        WhenLevel.Apply(harmony);           // `when level` 按玩家等级换对话入口
+        ScreenJump.Apply(harmony);          // @services 跳转
+        ChapterTalkButton.Apply(harmony);   // 剧情页「对话」按钮
+        MenuScreen.Apply(harmony);          // 藏身处界面开没开
+        DialogStartRouter.Apply(harmony);   // 各入口开对话的统一路由
+        TalkSpawns.Apply(harmony);          // 对话走到某节点就刷
+        RaidCompanion.Apply(harmony);       // 战局同伴的击杀算玩家的
+        StoryKeep.Apply(harmony);           // 原版 BOSS 保底：记下这一组谁被谁打死
     }
 
-    void Update()
+    /// 挂一个常驻物体盯战局。⚠️ 用无参 GameObject 构造：GameObject(string) 在 IL2CPP 上可能被裁掉。
+    static void AttachWatcher()
     {
-        if (Input.GetKeyDown(KeyCode.F11)) CoordKey.Print();   // 09-27 SORA：改回按 F11 取坐标（见 CoordKey）
-        TriggerHost.Tick();
+        try
+        {
+            if (!ClassInjector.IsTypeRegisteredInIl2Cpp<RaidWatcher>())
+                ClassInjector.RegisterTypeInIl2Cpp<RaidWatcher>();
+
+            var go = new GameObject();
+            go.hideFlags = HideFlags.HideAndDontSave;
+            Object.DontDestroyOnLoad(go);
+            go.AddComponent<RaidWatcher>();
+            L.LogInfo("VisitAPI: raid watcher attached.");
+        }
+        catch (System.Exception e)
+        {
+            L.LogError("VisitAPI: could not attach the raid watcher, custom trigger zones will not be placed: " + e);
+        }
     }
 }

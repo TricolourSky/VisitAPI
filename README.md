@@ -2,173 +2,261 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-An open-source framework that brings EFT 1.x-style trader **Visit** dialogues to SPT — write plain-text `.dlg` scripts to give any trader (including custom traders) a 3D room conversation, story chapters, standing rewards, quest zones and in-raid dialogue triggers. Content ships as drop-in **packs**; the EFT 1.1 main story with the trader rooms is one such pack.
+A story framework for SPT: it injects the **content packs** authors write into the game's native story system. Quests, trader dialogue, story chapters, notes and profile variables are all built into EFT 1.3's own data and run on the game's own NarrateSystem; the few things the stock game can't do (dialogue points at custom coordinates, video backgrounds in dialogue and the like) are filled in by the client plugin.
 
-> Target: **SPT 4.1.x** (4.1.0 or newer 4.1 release, EFT 0.16.9) · Client: BepInEx 5.4.23 plugin (net472) · Server: SPT mod (net10.0) · Fika-compatible · Current version **1.3.7**
+> For: **SPT 5.0.0** (EFT 1.3.5) · client plugin + server mod + script editor · current version **1.4.0**
+>
+> Still on SPT 4.1.x? Use [1.3.7](https://github.com/TricolourSky/VisitAPI/releases/tag/V1.3.7).
 
-![A custom trader's Visit dialogue](docs/Dialogue.png)
+![Visit dialogue](docs/Dialogue.png)
+
+## What VisitAPI is
+
+- **It injects story, not traders.** Quests, dialogue, chapters, notes, items, scripted spawns… come in through content packs. The trader itself (name, portrait, assortment) belongs to a trader mod: your own traders are registered by your own trader mod, and the stock traders are already there.
+- **One content pack = one folder.** It lives under `SPT_Runtime\user\mods\VisitAPI-Server\packs\`, and the script sources, translations, images, sounds and built data are all inside that folder. Drop it in and it works; take it out and it's gone.
+- **Two kinds of content pack**: story for a **custom trader** (registered by your trader mod), and an "add-on pack" that adds dialogue to a **stock trader** (a few lines on Prapor's main page, say). One pack can hold both.
+- **The editor ships with it.** `VisitAPI.Editor.exe` writes scripts (`.dlg`) and quests, and builds them straight into the content pack when you save. The full script syntax (nodes, options, conditions, trigger points, quests, chapters…) is on the editor's Guide page; this README doesn't repeat it. The editor's interface comes in Chinese and English, and build errors, warnings and notices follow the interface language; the server log gives every line in both Chinese and English.
 
 ## Features
 
-- **Visit button** — a retail-style "Visit" tab on the trader screen that opens a 3D room conversation
-- **Trader rooms** — the 1.1 rooms of seven vanilla traders (Prapor, Therapist, Fence, Skier, Mechanic, Ragman, Jaeger) with lip-sync, animations, ambient audio and the retail loading screen; they come with the EFT11 add-on (see Install)
-- **.dlg scripts** — nodes, options, condition gates (level / standing / quest state / `ifitems`), branch memory (`set:` / `ifvar:`), one-shot options (`once` / `always` / `first`), image / video / 3D-scene backgrounds, voice + BGM, standing rewards (`standing:`), quest transitions (`accept:` / `complete:` / `handover:` / `setstatus:`), the 1.1 point-of-no-return confirmation window (`confirm: key [-> node]`: the question is a locale key, pictures go to `config\VisitAPI\choices\key_yes.png` / `_no.png`), cross-script jumps (`-> traderId:node`: switch to a node of another trader's script without closing, name and portrait follow)
-- **Several languages in one script** — put `en: translation` on the line right under any displayed line; the game shows the translation for its language and falls back to the original. All 17 SPT language codes work
-- **Native narrate pipeline** — vanilla traders run on EFT's built-in visit system with retail dialogue playback (lip-sync, subtitles and branching variables are native), including the 1.1 key-decision confirmation window
-- **Quest system** — quest JSON in packs with fully native network transactions (accept / handover / complete), quest images, quest items with 3D models and their raid spawn points; rewards of a quest finished inside a raid arrive by mail when the raid ends
-- **Quest zones** — `zones\*.json` in a pack places visit and item-placement zones at map coordinates; they are created as the game's own triggers when a raid starts, optionally with in-raid subtitles, voice and an interaction prompt, and can be limited to hours of the day (`hours`)
-- **Story spawn points** — `spawns\*.json` in a pack spawns a group of bots near map coordinates while a quest is in a chosen state and keeps them at their post; these can be limited to hours of the day too
-- **AI teammates** — a story can unlock up to four teammates; the player invites them from the main-menu group panel and they spawn next to them at the start of the next PMC raid, follow in formation, take the voice-wheel commands (follow me / hold position / regroup / go go go), heal and reload on their own, and never shoot human players. The bot type, difficulty, call signs and the name used in notices come from the pack's `pack.json` (see Content packs); by default they are the game's own Rogues and no other mod is needed. With SAIN installed, SAIN does their fighting on its most aggressive personality; without it the bot type's own game AI fights
-- **In-raid & hideout triggers** — `trigger:` lines place dialogue points at map coordinates (distance + view cone + quest gating), or fire a number of seconds after the raid starts with `enter <seconds>`; `once` makes a trigger fire only once per profile
-- **Timed trader contact** — a story quest whose prerequisite carries `availableAfter` waits for the timer, then the 1.1 gold phone badge lights up on the trader's card and next to your name; talk to the trader to take the quest. The same gold phone points you to the trader for quests that are accepted or handed in through dialogue only
-- **Chat invites** — as in 1.1, a trader writes to you in chat when a story quest becomes available; the letter's Visit button takes you to the trader's room, and Reply opens the conversation on the spot, with voice and subtitles, for contacts that have no room (the radio, the laptop)
-- **Traders in packs** — a pack can add traders of its own (base file, avatar, names in every language) together with the voice lines of their dialogues
-- **Native subtitle narration** — `>` narration lines play in the game's own subtitle bar; click or press Space to advance
-- **Quest banners** — quest started / ready / completed / failed announced on retail-style banners riding the vanilla notification pipeline, queued one after another
-- **Chapter system (STORY tab)** — the retail 1.1 story page: chapter icon column, banner, main / optional objectives, journal with per-note related items, unread markers, chapter banners and sounds, multiple endings; the official 1.1 chapters keep their fixed places and your own chapters sort after them (or where their `order` puts them); story quests stay out of the side-quest and trader lists; read state is stored in the profile
-- **Story-gated traders and maps** — traders unlocked by a story quest start locked on new profiles; a quest can unlock maps (experimental, new profiles only)
-- **Progress persistence** — dialogue variables and 1.1-style variable groups are replayed server-side into the profile and survive across sessions
-- **Content packs** — everything the server mod loads lives in `packs\<pack>\` with a `pack.json`; drop a folder in and it loads, remove it and it is gone; conflicts between packs are reported by name at startup
+### Dialogue
 
-## Script editor
+- **Visit dialogue** - Custom traders get the stock Visit button too, and it opens the dialogue you wrote.
+- **Extra lines for stock traders** - Add your own options to the main page of 12 stock traders such as Prapor and Therapist. Several packs can do it at once.
+- **Branching options** - Options show or hide based on quest progress, carried items and earlier choices. The opening line can also change with level and standing.
+- **Options that do things** - One click can accept or complete a quest, hand over items, or change standing.
+- **Key decision window** - A confirmation window with two pictures appears before an important choice.
+- **Backgrounds and sound** - Give any dialogue pictures, videos, music, voice lines or your own 3D scene.
+- **Stock animations and voices** - Lines written for a stock trader can use his own animations and Russian voice clips.
+- **Multiple languages** - One translation file per language. The game picks the right one and falls back to English.
 
-**[VisitAPI Editor](https://github.com/TricolourSky/VisitAPI-Editor)** is the official companion tool — a local web-based visual editor for `.dlg` scripts, quests and chapters, with language tabs, live preview and validation rules built from this framework's pitfalls. It ships inside the framework package. Start there instead of writing scripts by hand.
+### Quests and chapters
 
-## Install
+- **Quests** - Standard SPT quest format, with objectives, rewards and mail.
+- **Story chapters** - Shown in the stock Story tab with a banner, objectives, journal and related items. A chapter can have several endings.
+- **Any-one-of objectives** - Group several objectives so that finishing any one of them is enough.
+- **Chat invites** - When a quest becomes available, the trader messages the player, and one click opens the dialogue.
+- **Timed contact** - A trader can get in touch after a delay, with a gold phone badge on the portrait.
+- **Story items** - Quest items can have their own models and set spawn points on the map.
 
-1. Grab the packages from [Releases](https://github.com/TricolourSky/VisitAPI/releases):
-   - `VisitAPI-x.y.z.zip` — client plugin + server mod + `VisitAPI.Editor.exe`. **Required.** Extract into your SPT root. It deliberately contains **no** scripts, quests, rooms or texts — only the folders they go in. The editor lands next to `EscapeFromTarkov.exe`; double-click it and it opens in your browser (binds to 127.0.0.1 only).
-   - `VisitAPI-EFT11-x.y.z.zip` — the **EFT11 add-on**: the EFT 1.1 main story (Tour of Tarkov, Falling Skies, The Labyrinth, Blue Fire, Accidental Witness) together with the seven 3D trader rooms and the retail trader dialogues. Optional. At about 4 GB it is too big for GitHub, so it is hosted separately; the release notes link to it. Extract it into the SPT root like the framework. Without it, custom `.dlg` scripts still work with image / video backgrounds, but the Visit button of a vanilla trader has no room to open.
-2. Put your `.dlg` scripts into `<SPT>\BepInEx\config\VisitAPI\<traderId>.dlg`; backgrounds and audio go into `backgrounds\` and `audio\` next to them.
-3. Quests, texts, zones and images of your own go into a pack: `<SPT>\SPT_Runtime\user\mods\VisitAPI-Server\packs\<any name>\` (the editor creates one for you).
+### Raids and hideout
 
-**Upgrading from 1.3.6:** extract the new framework zip over the game folder; existing scripts and packs need no changes. Everything 1.3.7 adds is optional: two `.dlg` directives (the `confirm:` point-of-no-return window and `-> traderId:node` cross-script jumps), a few new quest / pack fields (`visitapi.lockTraders`, loot `oneOf` groups, `stay` zones with event spawns, AI teammates in `pack.json`), hideout trigger lines that merge into their area's own menu, a chat-invite Reply that jumps into the hideout, pack traders hidden until unlocked, and 1.2-style banner colours. The EFT11 add-on 1.2.0 is unchanged.
+- **Trigger points** - Walking to a set spot can open a dialogue, or accept or complete a quest.
+- **Hint cards** - A small card slides in on the right when the player enters a raid, reaches a place or moves a quest forward.
+- **Characters in raids** - Story characters can appear in a raid. Press F to talk to them.
+- **Scripted spawns** - Spawn enemies or allies at a set place based on quest progress, and let them walk a route.
+- **AI teammates** - A story can unlock up to four teammates who join your raid and follow voice commands.
+- **Characters in the hideout** - They walk around, sit down and look at the player. Press F to talk.
 
-**Upgrading from 1.3.4:** extract the new framework zip over the game folder; the EFT11 add-on stays as it is. Two things behave differently: the seconds of `enter <seconds>` now count from the moment the raid starts (they used to start counting during loading, so numbers that were padded for that can be lowered), and a quest finished inside a raid no longer puts its rewards into your backpack on the spot — they are mailed when the raid ends.
+## Installing
 
-**Upgrading from 1.3.3:** extract the new framework zip over the game folder, then the EFT11 add-on 1.1.0 over the old add-on (1.1.0 adds The Labyrinth and needs framework 1.3.4 or newer). The settings page was trimmed down (see Configuration).
+**Requirements**: SPT 5.0.0 (EFT 1.3.5.48982). No other mods are needed. Only the editor also needs the .NET 10 Desktop Runtime (x64, [download](https://dotnet.microsoft.com/download/dotnet/10.0)), which SPT itself doesn't use; without it, double-clicking the editor brings up .NET's download prompt.
 
-**Upgrading from 1.3.2 or older:** extract the new framework zip over the game folder, then move `VisitAPI-Server\db\`, `images\` and `bundles\` into `VisitAPI-Server\packs\<any name>\` (see the layout below), and rename `BepInEx\plugins\VisitAPI\bundles\` to `ui\` and `scenes\bundles\vendors\` to `rooms\`. Since 1.3.7 the old server-side `db\`, `images\` and `bundles\` next to the DLL are no longer read (the log warns while `db\` is still there); the old client folder names are still read in 1.3.x. If you had the experimental 1.1 story data in `db\`, delete it and install the EFT11 add-on instead.
-
-## Content packs
-
-One pack = one folder under `SPT_Runtime\user\mods\VisitAPI-Server\packs\`:
+Download `VisitAPI-1.4.0.zip` from [Releases](https://github.com/TricolourSky/VisitAPI/releases), close the game and the SPT server, and extract it into the game's root folder (the one that holds `BepInEx` and `SPT_Runtime`). You get:
 
 ```
-packs\<pack>\
-  pack.json          name, version, requires (e.g. "~1.3.4"), author, description {ch, en}, optional escort (AI teammates, below)
-  LICENSE            optional, for published packs
-  quests\*.json      SPT quest files (chapters are quests with a few switches, see below)
-  locales\<lang>.json  quest texts, journal entries, objective hints, names of the pack's traders
-  dialogues\*.json   retail-format dialogues for the native narrate pipeline
-  traders\<id>\      traders the pack adds: base.json + avatar.png (skipped if the server already has that trader)
-  voice\<trader id>\ voice lines (.ogg / .wav / .mp3) for dialogues of traders without a room; file name = the voice id the dialogue uses
-  zones\*.json       quest zones (map, position, size, optional subtitles and hours {from, to})
-  spawns\*.json      story spawn points (map, at {x,y,z} + radius, role, min / max, difficulty, quest + statuses, optional hours and minX / maxX / minZ / maxZ bounds)
-  items\*.json       quest item templates; loot\*.json their raid spawn points (a spawn point may carry "visitapi": {"oneOf": "<group>"}: of each group only one point spawns per raid, weighted by probability)
-  bundles\ + bundles.json   Unity bundles for those items
-  variables\groups.json     1.1 variable groups (a group's value is the sum of its members)
-  images\banners\    quest banners (quest `image`, served as /files/quest/icon/<name>)
-  images\icons\      chapter icons (`visitapi.icon`, served as /files/quest/chapters_icon/<name>)
+BepInEx\plugins\VisitAPI\VisitAPI.Client.dll    client plugin
+SPT_Runtime\user\mods\VisitAPI-Server\
+    VisitAPI-Server.dll                         server mod
+    packs\                                      content packs go here, one folder each
+    examples\                                   sample pack; copy it into packs\ to use it
+VisitAPI.Editor.exe                             script editor (only needed to write story)
 ```
 
-Packs load in name order. Two packs carrying the same quest, zone, item, image or text key are reported in the server log and the first one wins. `requires` is checked against the framework version (`~1.3.4` = any 1.3.x from 1.3.4 up); a mismatch is logged but the pack still loads. The client-side files of a pack live in `BepInEx\plugins\VisitAPI\rooms\` (trader rooms) — the framework's own UI bundles are in `ui\` next to it.
+VisitAPI has no story of its own, so it's normal to see no change at this point.
 
-**AI teammates** are set up in `pack.json`. Every field is optional, and if several packs have an `escort` block the first one in name order wins:
+- **Installing a content pack**: put its folder in `packs\`, then **restart the SPT server, then the game**. The server reads content packs once, at startup; the game reads the dialogue and trigger tables as it starts (pictures and sounds are fetched the first time they're used).
+- **Removing a content pack**: close the server and the game, and take the folder out of `packs\`. Two things to watch:
+  - If the pack brings its own items (`items\`), clear those items out of the profile first (stash, quest stash, mail attachments). SPT fails to load a profile holding items it doesn't know.
+  - Records of the pack's quests left in the profile (including the hidden quests that add-on packs make) are cleaned up by SPT the next time that profile logs in.
+- **The editor**: keep it in the game's root folder (it finds the game from its own location). Double-click it: by default it opens in its own window (this needs the WebView2 runtime; without it, it opens in your browser), it listens only on this machine (`127.0.0.1`), and it quits when you close the window. First pick a content pack on the **Content pack** plate in the top bar (the Dialogue, Chapters, Quests and Hints pages share one pack); the Dialogue page reads and writes that pack's scripts. To start a new pack, choose **+ New content pack…** in the plate's card and give it a name: the editor creates the folders and a minimal `pack.json`, and switches to it. The editor keeps its own settings, logs and backups in `%LOCALAPPDATA%\VisitAPI Editor\` (one folder per game folder; the last row of the About page opens it), so the game's root folder holds only the exe. To remove the editor completely, delete that folder and `%TEMP%\.net\VisitAPI.Editor\` too.
+- **Upgrading from 4.1**: for 4.1 scripts, press **Open** on the editor's Dialogue page and choose **Import from 4.1.6…** to convert them to the new syntax. 4.1 quests and chapters are not converted; you need to rebuild them in the editor. The EFT11 add-on is for 4.1 only.
 
-```jsonc
-"escort": {
-  "role": "exUsec",                              // bot type (WildSpawnType); a type added by a mod works too
-  "difficulty": "normal",                        // easy / normal / hard / impossible
-  "names": ["Ghost", "Raven"],                   // fixed call signs; without it they come from the bot type's name list
-  "nameTypes": ["exusec"],                       // which name lists to draw from (file names in SPT's bots\types)
-  "excludeNames": ["Abyss"],                     // names to leave out, e.g. story characters
-  "label": { "ch": "队友", "en": "Teammates" }   // how the "in position" and command notices name them
+## What a content pack looks like
+
+```
+packs\<pack name>\
+```
+
+| File / folder | What goes in | Who writes it |
+|---|---|---|
+| `pack.json` | the pack's ID card (see below) | made by the editor, filled in by you |
+| `scripts\` | scripts `<traderId>.dlg` and their translations `<traderId>.<lang>.loc`. The game doesn't read them; the editor reads and writes them | the editor's Dialogue page |
+| `quests\`, `locales\` | quests, text (`quests\<traderId>_starter.json` is built from the script — don't edit it) | the editor's Quests page |
+| `zones\` | quest zones, dialogue trigger points (`<traderId>.json` is built from the script); subtitles, press-F use points and timed zones go in a separate hand-written file | the editor / by hand |
+| `hints\` | hint windows: `.hints` sources + the `.json` built from them | the editor |
+| `dialogue\` `media\` `finish\` `fail\` `confirm\` `standing\` `talk\` `screens\` `scene\` | native data built from the scripts | the editor, when you save — **don't edit by hand** |
+| `editor-build.json` | the editor's ledger: which files it generated (the game doesn't read it) | the editor |
+| `images\dialogue\` | dialogue backgrounds `.png` / `.jpg`, videos `.mp4` / `.webm` | you |
+| `images\choices\` | the two pictures of a key-choice window, `<key>_yes.png` / `<key>_no.png` (700×410) | you |
+| `images\banners\`, `images\icons\` | quest banners, chapter icons | you |
+| `audio\` | voice and music in dialogue, `.wav` only (PCM 8/16/24/32-bit or 32-bit float) | you |
+| `voice\<traderId>\` | recordings for `voice` on a custom trader's lines (see "Your own voice and lip-sync") | you |
+| `scenes\` | your own 3D scene bundles (for `scene` in a script header) | you |
+| `npcs\` `spawns\` `routes\` `effects\` `playerspawn\` `companions\` | in-raid NPC talk, scripted spawns, routes, body effects after a dialogue, fixed player spawns, in-raid companions | by hand |
+| `hideout\` `poses\` `motions\` | characters in the hideout that you can talk to with F; given spots and paths they walk around on their own, sit down at a sofa and look at the player who comes close; plus their poses and motions | by hand |
+| `items\` + `bundles.json` + `bundles\`, `loot\` | quest items (templates, models) and their spawn points on the maps | by hand |
+| `variables\`, `botloot\` | variable groups, items that bots carry | by hand |
+
+- The folders marked "by hand" have no format documentation yet; follow an existing pack.
+- `map` in hand-written `spawns` and `locations` in `zones` / `npcs` take the game's map ids (case-insensitive: Customs is `bigmap`, Factory `factory4_day`, the hideout `hideout`); a wrong one is named in the server log at startup.
+- Packs load in folder-name order. When two packs carry the same id (a quest, an item, a text key, a story spawn, a raid NPC…), the server log names it and the pack loaded first wins. Routes don't clash: a spawn uses the route from its own pack, and only borrows another pack's route of that name when its own pack has none (if several packs have one, the first is used and the log mentions it). Hand-written `talk` / `join` in spawns and effects can point at a node of an add-on script too (`script` is the trader id; the pack's own script is tried first).
+- Every folder in `packs\` is a pack, so don't keep backups or copies in there; when two packs have the same name, the later one isn't loaded at all (the log names it).
+- **Don't rename a pack's folder once it's out**: the ids of add-on scripts and hint windows are computed from it, so renaming it breaks players' saved progress.
+- A pack that carries model bundles (`bundles.json` + `bundles\`) should have a folder name in plain English letters, without spaces.
+- A `traders\` folder in a pack registers no trader; the server only warns about it at startup (see the next section).
+
+**pack.json**
+
+```json
+{
+  "name": "My Story",
+  "version": "1.0.0",
+  "author": "",
+  "description": { "ch": "一句话介绍", "en": "One-line description" },
+  "requires": "~1.4",
+  "needs": ["Another Pack"]
 }
 ```
 
-A dialogue unlocks them with `set: escort_max=N` (1–4; they then show up in the friend list and can be invited) or orders them directly with `set: escort=N`. For testing, the console commands `visit_setvar escort_max 4` and `visit_setvar escort 2` do the same. A pack that uses a bot type from another mod needs that mod and whatever it requires.
+- `name`: the pack's name; the folder name if left out.
+- `requires`: which VisitAPI versions the pack needs; optional. If it doesn't match, the server logs an error at startup and loads the pack anyway.
+- `needs`: packs recommended alongside this one (by name or folder name); a missing one is only a notice.
+- `version` / `author` / `description`: for people to read; VisitAPI doesn't read them.
+- `escort` (optional): the AI teammates' settings (`role` bot type, `difficulty`, `names` / `nameTypes` / `excludeNames` for naming them, `label` for what they're called, `allies` for friendly bot types). `allies` takes bot type names (case-insensitive): VisitAPI doesn't force the teammates and these bot types into enemies, they follow the game's own friend-or-foe rules; without it no bot type counts as friendly. For Black Division teammates, for example: `"allies": ["blackDivision", "bossBullyBlackDiv", "followerBullyBlackDiv", "pmcBotBlackDiv", "pmcBotBlackDivSeason"]` (every bot type in the game whose name contains BlackDiv). If several packs have one, the first by folder name counts. Teammates unlock when a script does `set escort_max=N` (1–4); only custom-trader scripts count.
+- The server reads a folder without `pack.json` anyway (using the folder name); picking it in the editor writes a minimal `pack.json` into it.
 
-## Build from source
+## Content packs for a custom trader
 
-You need a local SPT 4.1.x install (for the reference DLLs) and the [VisitAPI Editor](https://github.com/TricolourSky/VisitAPI-Editor) repository checked out next to this one in a folder named `VisitAPI Editor`. Two pieces of shared source are compiled in from there rather than referenced as DLLs: the `.dlg` parser (`src/VisitAPI.Dlg`) and the pack layout (`src/VisitAPI.Packs`). Both sides must agree byte for byte on what a script or a pack means, so change them there and rebuild both.
+The trader is registered by **your own trader mod** (name, portrait, assortment…) — follow SPT's own trader mod tutorial for that; VisitAPI doesn't touch any of it. The only things to line up:
+
+- Register the trader in SPT's `TraderRegistration` load stage. VisitAPI hangs the dialogue on the trader in the later `PostLoad` stage; a trader that isn't in the trader table by then gets no dialogue (the server log reports it missing from the trader table).
+- Leave `mainDialogue` empty in the trader's `base.json`: VisitAPI fills in the dialogue built from the script when the server starts.
+- Name the script `<traderId>.dlg`, with the header line `trader  Name  traderId`. The name only shows in the editor; the name in game (and its translations) comes from your trader mod.
+- Keep a custom trader's script in one pack only: if two packs both have one, the one loaded later doesn't attach.
+- Once installed, the Visit button on the trader screen works and opens the dialogue. If the trader is unlocked by a quest in the pack (a trader-unlock quest reward), VisitAPI hides the trader from the trader list until then; for old profiles that have no record of this trader, VisitAPI adds one when the server starts.
+
+## Adding dialogue to a stock trader (add-on packs)
+
+A stock trader's main page has a placeholder row the stock game left for "embedded quests", where the game embeds dialogue hung on quests. VisitAPI takes that stock route: you write an "add-on script", and at startup the server makes an invisible hidden quest to hang it on. Not one line of the stock dialogue files changes, and several packs adding lines to the same trader each hang their own without getting in each other's way.
+
+### Writing one
+
+The full sample is in [`examples\Prapor Addon\`](examples/Prapor%20Addon/); copy the whole folder into `packs\` and it works. Its script is `scripts\54cb50c76803fa8b248b4571.dlg` (written in Chinese, with an English `.en.loc` next to it; shown here in English):
 
 ```
-dotnet build Client\VisitAPI.csproj        -c Release -p:EftDir=<your SPT dir> [-p:DlgSrc=<VisitAPI.Dlg source dir>]
-dotnet build Server\VisitAPI-Server.csproj -c Release -p:SptDir=<your SPT dir>\SPT_Runtime [-p:PacksSrc=<VisitAPI.Packs source dir>]
+addon
+trader  Prapor  54cb50c76803fa8b248b4571
+start   open
+
+<open>
+- (VisitAPI sample) How have you been?  -> chat
+
+<chat>
+Can't complain. The roads are rough these days, so bring a few extra mags when you head out.  -> chat2  anim SmallYes2  voice GreetPos1
+
+<chat2>
+If you have business, say it. Otherwise don't keep me from my trade.  anim GetOut4  voice AboutOrd5
+- Back to business.  -> @start
+- I'll be going.
 ```
 
-When the game directory exists the build auto-deploys the DLLs (`-p:SkipDeploy=true` to skip; the server must not be running). Not in this repository, taken from a release package instead: the two UI bundles (`BepInEx\plugins\VisitAPI\ui\*.bundle`; the client build copies them from `content\ui\` when present) and a few embedded images and sounds extracted from the game (effect textures, 1.1 badges, the key-decision window art, the 1.1 chat window art, intercom voices). The plugin builds and runs without them — each missing piece logs a warning and its visual falls back or is skipped.
+In game, Prapor's main page gets "(VisitAPI sample) How have you been?" at the top. Pick it and he says two lines (with stock motions and his Russian voice); "Back to business." goes back to his main page, and "I'll be going." closes the dialogue.
 
-## .dlg quick start
+- Write an `addon` line in the header. When the editor saves a script for a stock trader that can take added lines, it adds the line itself. The file name and the `trader` line use the trader id as usual.
+- The options in the **opening node** (the one `start` names) are the lines that go onto the main page:
+  - player options only — no trader lines, no narration;
+  - every option needs `-> node` into another node of this script;
+  - on those options, only `if` / `ifnot` / `ifvar` / `done` / `once` / `set` (when the option shows, setting a variable). Taking quests, handing things over, changing standing and the like go in the nodes after it.
+- Going back to the main page is `-> @start`. No jumping back to the opening node, and no jumping into another script.
+- **Not allowed** (the build stops on them): narration `>` (a stock trader's dialogue has none; put it in a line or an option), `when` / `first` / `tab` / `scene`, and trigger points that open the dialogue (trigger points that take, finish or fail a quest or start a chapter are fine).
+- **Don't use** `bg`, `bgm` or `audio`: the build doesn't stop them, but a stock trader has his own 3D room. `bg` covers the room with a flat picture; `audio` / `bgm` come out of the plugin's speaker rather than the trader's mouth, and `bgm` keeps playing after you're back on the main page. For voice, use `voice` from the next section.
+- The story page's visit button beside a quest objective (text key `<conditionId> talk`) is only for custom traders: quests in an add-on script don't get one. The gold phone on a trader's portrait (`dialogOnly` quests, timed quests) lights up on stock traders too, meaning "go talk to him": clicking the trader opens his 3D room as usual, with your added options on the main page; only custom traders get the gold Visit button.
+- In-raid "press F to use" points (`interact` under a zone's `subtitles`) don't need a `trader`: the game's "press F" prompt doesn't look at it.
+
+### Traders that take added lines
+
+| Can | Can't |
+|---|---|
+| Prapor, Therapist, Fence, Skier, Mechanic, Ragman, Jaeger, Lightkeeper, BTR (`trader_btr`), Kerman (`trader_kerman`), Voevoda (`trader_voevoda`), the Scientist (`trader_scientist`) | Peacekeeper, Ref, Taran (no main dialogue in the stock game); the radio (`trader_radio`, no spot on its main page for embedded options) |
+
+The added options appear where the stock "embedded quests" row sits: on most traders that is the first option of the main page, on Mechanic the third, and on Lightkeeper and the Scientist the second. The editor won't let you save an add-on script for a trader that can't take one.
+
+### What the profile gains
+
+Each add-on script comes with one hidden quest (under `trader_player`, invisible in the quest lists). SPT starts it when it hands out quests and writes it into the profile as in progress, where it stays without affecting any other quest; once the pack is removed, SPT cleans it up the next time that profile logs in.
+
+## Stock motions and voices
+
+After a trader's line, write:
 
 ```
-trader: 5ac3b934156ae10c4430e83c "Example Trader"
-  en: Example Trader
-start: root
-
-<root> bg: room.png
-> Narration - plays in the game's own subtitle bar.
-  en: Narration - plays in the game's own subtitle bar.
-You made it. What do you need?
-- Show me your stock. -> @trade
-- Got any work for me? -> @tasks
-- Nothing, I'm off.
+Can't complain. The roads are rough these days, so bring a few extra mags when you head out.  -> chat2  anim SmallYes2  voice GreetPos1
 ```
 
-Name the file after the trader's 24-hex id and drop it in `BepInEx\config\VisitAPI\`. A translation line is `<code>: text` right under the line it translates (indent as you like; codes: `ch cz en es es-mx fr ge hu it jp kr pl po ro ru sk tu`); lines without one show the original. The full syntax (gates, triggers, quests, standing, media) is documented inside the editor.
+- `anim name` is one of the trader's body motions; `voice name` is a stock recorded voice line (Russian) together with its lip-sync. One of each per line, and on trader lines only (on narration, an option or a node header the build reports an error); `voice` and `audio` on the same line are either-or.
+- The names must be ones that **the trader saying the line** uses in the stock game: each trader's motions are his own set (Therapist can't do Prapor's), and the voices are recorded trader by trader too.
+- No timings to fill in: at startup the server takes them from the stock line that uses the name, and the subtitle lasts as long as the voice. A wrong name is named in the server log; the line still shows, just without the sound or the motion.
+- You only see them at stock traders with a 3D room: Prapor, Therapist, Fence, Skier, Mechanic, Ragman, Jaeger (Peacekeeper has a room but can't take added lines). Lightkeeper, Kerman, Voevoda and the Scientist have stock voices but no motions, and whether their flat dialogue screens play them hasn't been tested yet; BTR has neither.
+- In the editor you don't need to remember names: **Stock motion · voice**, the rightmost button at the top right of the line box, lists the trader's stock motions and voices together with the stock lines that use them, and you can search them.
+- One trader line per node. Lines spoken one after another go in separate nodes joined with `-> next node`, and in game they follow straight on as in the stock dialogue (with two lines in one node, the editor can show the script but not edit it).
 
-## Chapter system (STORY tab)
+## Your own voice and lip-sync (interface)
 
-A chapter is an ordinary quest JSON with a few switches; its "complete quest" objectives are the list of sub-quests:
+VisitAPI only hands the name to the game; it doesn't turn recordings into lip-sync.
 
-```json
-"visitapi": { "chapter": true, "icon": "/files/quest/chapters_icon/ch1.png", "order": 1 },
-"image": "/files/quest/icon/ch1_banner.png",
-"notes": { "Started": "<24-hex note id>", "Success": "<24-hex note id>" },
-"conditions": { "AvailableForFinish": [
-  { "conditionType": "Quest", "target": "<sub-quest A id>", "status": [4], "id": "<24-hex>", "index": 0 },
-  { "conditionType": "Quest", "target": "<sub-quest B id>", "status": [4], "id": "<24-hex>", "index": 1 }
-] }
-```
+- Stock traders: write `voice name seconds` (e.g. `voice my_line_01 4.2`, at most 600 seconds). The server doesn't check the stock data and doesn't warn; the name goes to the game as it is, and the line holds for `seconds` seconds, subtitle included. For the trader to speak in his 3D room with his mouth moving, your own client plugin has to register the recording and its uLipSync-baked lip-sync under that name in that trader's lip-sync table (the `LipSyncDictionary` on the trader in the room; the game ships uLipSync). VisitAPI hasn't tested this route.
+- Custom traders: write `voice name`, and the plugin plays the recording `voice\<traderId>\<name>.wav` from the pack (WAV only; in the flat dialogue screen, without lip-sync); if the pack has no such file, the server log says so. `anim` does nothing on a custom trader, and the server log says that too.
 
-- The chapter starts when any sub-quest starts and is turned in automatically once all sub-quests are done (mail and rewards go through the native pipeline); a sub-quest marked as an ending finishes the chapter, and there can be several
-- `notes`: a journal entry unlocks at Started / Success / Fail; an objective can also carry `questNoteId` (unlocks the moment that objective is ticked). Journal text lives in the locale under the note id. An optional sub-objective (one with `parentId`) can carry `doneWithParent: true`: it is ticked as done the moment its parent completes, instead of 1.1's "skipped"
-- Sub-quest switches under `visitapi`: `autoStart` (accepted once the chapter has started and its own prerequisites are met; a sub-quest without a quest prerequisite also waits until the entry before it in the chapter's list has ended), `autoFinish` (turned in as soon as its objectives are met), `startAfter` (a quest id or a list of them: the quest is accepted once any one of them is completed), `anyOf` (`true`, or a list of objective ids: any one of them completes the quest), `items` (related item template ids; `craft:` / `offer:` prefixes mark the type), `noteLinks` (related items per journal entry), `unlockTraderOnReady` (the trader unlocks when the quest becomes ready), `lockTraders` (a list of trader ids locked again when the quest is completed, the reverse of `unlockTraderOnReady`), `setVariables` (`{ "Started" / "Success" / "Fail": { "<variable id>": value } }`: profile variables set when the quest reaches that status, like the 1.1 GlobalVariable rewards)
-- Chat invite: give a quest 1.1's `mailSettings` (`isEnabled`, `fromTraderId`, `entryPoint`, `dialogueId`, `dialogueTraderId`) and the locale text `<quest id> whileAvailableMessageText`; when the quest becomes available that trader sends the letter, once per profile. `entryPoint` `InLobby` gives it a Visit button (the trader's room), `ViaRadio` / `ViaNotebook` a Reply button (the dialogue opens on the spot). If the dialogue trader has a `.dlg` with a hideout trigger line gated on this quest (`trigger: hideout … if <quest id>=AvailableForStart`), Reply instead enters the hideout, puts you in front of that trigger point and fires it
-- `unlockDialogue`: a list of trader ids whose Visit button opens only after this quest is completed; `unlockLocations`: maps unlocked by this quest (new profiles only)
-- `order`: sort position of your own chapter on the STORY page, smaller first (the official 1.1 chapters are fixed at 1–9; without `order` the `CustomChapterOrder` setting applies, default 100); `dialogOnly`: accepting and handing in go through dialogue only; the task list shows no button and the gold phone on that trader points the way. In such a quest a "talk to someone" objective ticks only once the conversation hands the quest in
-- `mailRewardsOnly` on a chapter: letters of that chapter and its sub-quests are sent only when they carry rewards
-- Top-level `isStoryQuest` marks a 1.1 story quest: a completion mail without item rewards is not sent for it; `notDisplayedQuest` hides a quest from the lists
-- Objective texts in the locale: `<condition id> desc` (small print), `<condition id> talk` (keeps a button on that row which opens the dialogue directly; the text is the button's label, and without it there is no button)
-- A failed sub-quest does not fail the chapter; give the chapter's "complete quest" condition `"status": [4, 5, 6]` to let a written-off sub-quest count as done
-- Banners go into the pack's `images\banners\`, chapter icons into `images\icons\`; every id must be 24 hex characters
-- To put story quests back into the regular lists, turn off `HideStoryQuestsInLists` in `BepInEx\config\com.sora.visitapi.cfg`
+## Example
 
-The editor writes all of this for you; the list above is for reading files by hand.
+- [`examples\Prapor Addon\`](examples/Prapor%20Addon/): one small-talk option on Prapor's main page, and he answers with two lines, both with stock motions and voices. No quests, no profile variables. Copy the whole folder into `packs\`, restart the server, then the game, and click Visit at Prapor's to see it; when you're done with it, just take the folder out.
 
 ## Configuration
 
-`BepInEx\config\com.sora.visitapi.cfg` has five settings: the first three in the `Chapter` section, the last two in `Badge`:
+`BepInEx\config\com.sora.visitapi.cfg`, created the first time you start the game:
 
 | Key | Default | What it does |
 |---|---|---|
-| `ShowUnstartedChapters` | `false` | also show chapters that have not started yet on the STORY page |
-| `CustomChapterOrder` | `100` | sort position of your own chapters on the STORY page, smaller first (a chapter's own `order` wins); the official 1.1 chapters are fixed at 1–9 |
-| `HideStoryQuestsInLists` | `true` | keep story quests out of the regular quest and trader lists |
-| `CallBadge` | `true` | the gold phone badge on traders; turning it off also stops its checks |
-| `HandoverBadge` | `true` | the hand-over badge on traders; its check is the heaviest, so turn it off first if the trader screen stutters |
+| `[Dialogue]` `VoiceVolume` | `1` | volume of dialogue voice lines (0–1), on top of the game's own sliders |
+| `[Dialogue]` `BgmVolume` | `0.5` | volume of dialogue background music (0–1), on top of the game's music slider |
+| `[Dialogue]` `Scenes` | `true` | load author-made 3D scenes; turn it off to always use flat backgrounds |
+| `[General]` `Verbose` | `false` | write extra diagnostic lines to the log; turn it on only when reporting a problem |
+| `[Triggers]` `SpawnCheckDelaySeconds` | `20` | if the player spawns inside a trigger zone, wait at least this many seconds before it fires |
+| `[Triggers]` `SpawnCheckDistanceMeters` | `10` | same case: the player must also have moved this far from the spawn point |
 
-Everything else is fixed: the interface and `.dlg` translations follow the game's language, the visit camera and lighting use the 1.1 look, and chat invites are always on. For trigger authoring, press **F11** in the hideout or in a raid: `BepInEx\LogOutput.log` gets a `[coord] (x, y, z)  location=…` line with the camera position. Apart from that line, VisitAPI writes to the logs only when something goes wrong.
+Need coordinates for a trigger point? Press **F11** in the hideout or in a raid, and `BepInEx\LogOutput.log` gets a `[coord] (x, y, z)  location=…` line.
+
+## Known issues
+
+- **Fika**: playing solo or hosting works. Joining someone else's raid isn't fully supported yet, and story characters and spawns in the raid follow the host's progress.
+- **Some content is still written by hand**: raid characters, scripted spawns, hideout characters and story items have no page in the editor yet. For now, use an existing pack as a reference.
+
+## Build from source
+
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and an installed copy of SPT 5.0.0. Start the game once before building the client: it references `BepInEx\interop\`, which is generated on first launch. The server mod references the official NuGet packages.
+
+```
+dotnet build Client\VisitAPI.Client.csproj -c Release -p:GameDir=<your SPT folder>
+dotnet build Server\VisitAPI.Server.csproj -c Release -p:SptDir=<your SPT folder>\SPT_Runtime
+```
+
+The build copies the DLLs into the game folder; add `-p:SkipDeploy=true` to build without copying.
+
+| Folder | What it is |
+|---|---|
+| `Client\` | client plugin (BepInEx 6, IL2CPP) |
+| `Server\` | server mod |
+| `Compiler\` | the `.dlg` script compiler; the [editor](https://github.com/TricolourSky/VisitAPI-Editor) is built with this same source |
+| `tools\DlgConvert\` | converts 4.1 scripts to the new syntax; the editor's import uses it |
+| `examples\` | sample content pack |
 
 ## Contributing
 
-Bug reports, feature requests and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Please do not attach game files, decompiled sources or extracted assets to issues or pull requests.
-
-## Disclaimer
-
-This repository contains **no BSG game assets**. The trader rooms, the retail dialogue data and the EFT 1.1 story data are distributed separately as the EFT11 add-on (its data and tools: [Storyline-Backport](https://github.com/TricolourSky/Storyline-Backport)). Not affiliated with Battlestate Games or the SPT team.
+Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first, and don't attach game files, decompiled sources or extracted assets.
 
 ## License
 
-MIT (see [LICENSE](LICENSE)).
+VisitAPI and VisitAPI Editor are released under the [MIT License](LICENSE), Copyright (c) 2026 TricolourSky. Content packs made with VisitAPI belong to their own authors; check each pack for its license.
+
+This repository contains no game assets. Not affiliated with Battlestate Games or the SPT team.

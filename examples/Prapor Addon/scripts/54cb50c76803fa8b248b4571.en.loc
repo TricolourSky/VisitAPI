@@ -1,0 +1,21 @@
+# en 译文 —— VisitAPI 编辑器生成。左边的键不要改，改了就对不上原文。
+# 一行一句；`#` 开头是原文参考，不是译文。
+
+# Prapor
+trader.name = Prapor
+
+# ── open ──
+# （VisitAPI 示例）最近怎么样？
+open.1 = (VisitAPI sample) How have you been?
+
+# ── chat ──
+# 还凑合。最近路上不太平，出门多带几个弹匣。
+chat.1 = Can't complain. The roads are rough these days, so bring a few extra mags when you head out.
+
+# ── chat2 ──
+# 有正事就说，没事别耽误我做生意。
+chat2.1 = If you have business, say it. Otherwise don't keep me from my trade.
+# 回到正题。
+chat2.2 = Back to business.
+# 我先走了。
+chat2.3 = I'll be going.

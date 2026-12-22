@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AssemblyName>dlgc</AssemblyName>
+    <RootNamespace>VisitAPI.Compiler</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- 打包期工具：不引 SPT、不引 Unity、不进运行时 -->
+  </PropertyGroup>
+
+</Project>

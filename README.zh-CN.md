@@ -2,173 +2,261 @@
 
 [English](README.md) | **简体中文**
 
-给 SPT 商人（含自定义商人）加上 EFT 1.x 正式版风格「访问」对话系统的开源框架——用纯文本 `.dlg` 剧本，让任何商人拥有 3D 房间对话、剧情章节、好感度、任务区域与战局内对话触发点。内容以**内容包**的形式丢进去就生效；EFT 1.1 主线连同商人房间就是这样一个包。
+给 SPT 用的剧情框架：把作者写的**内容包**注入游戏原生的剧情系统。任务、商人对话、剧情章节、日记、存档变量，都编成 EFT 1.3 自带的数据，走游戏自己的 NarrateSystem；原生做不到的少数几样（按自定义坐标放的对话点、对话里的视频背景这类）由客户端插件补上。
 
-> 目标版本：**SPT 4.1.x**（4.1.0 及以上的 4.1 版本，EFT 0.16.9）· 客户端：BepInEx 5.4.23 插件（net472）· 服务端：SPT 模组（net10.0）· 兼容 Fika · 当前版本 **1.3.7**
+> 适用：**SPT 5.0.0**（EFT 1.3.5）· 客户端插件 + 服务端模组 + 剧本编辑器 · 当前版本 **1.4.0**
+>
+> 还在用 SPT 4.1.x，请装 [1.3.7](https://github.com/TricolourSky/VisitAPI/releases/tag/V1.3.7)。
 
-![自制商人的访问对话](docs/Dialogue.png)
+![访问对话](docs/Dialogue.png)
+
+## VisitAPI 是什么
+
+- **只注入剧情，不登记商人。** 任务、对话、章节、日记、物品、刷兵……由内容包带进来；商人本身（名字、头像、货架）归商人模组管：你自己的商人用你自己的商人模组登记，原版商人本来就在。
+- **一个内容包 = 一个文件夹。** 放在 `SPT_Runtime\user\mods\VisitAPI-Server\packs\` 下面，剧本原文、译文、图片、声音、编译出来的数据都在这个文件夹里。放进去就生效，拿走就没了。
+- **两种内容包**：给**自定义商人**讲故事的（商人由你的商人模组登记），和给**原版商人**加对话的「添加包」（比如给 Prapor 的入口页加几句话）。一个包里两种都可以有。
+- **编辑器跟着一起发。** `VisitAPI.Editor.exe` 用来写剧本（`.dlg`）和任务，保存时直接编译进内容包。完整的剧本写法（节点、选项、条件、触发点、任务、章节……）在编辑器的「使用说明」页，这份 README 不重复。编辑器界面有中英两套，编译报错、警告和提示跟着界面语言走；服务端日志每行中英两份。
 
 ## 功能
 
-- **访问按钮** —— 商人界面出现正式版同款「访问」页签，点击进入 3D 房间对话
-- **商人房间** —— 七位原版商人（Prapor、Therapist、Fence、Skier、Mechanic、Ragman、Jaeger）的 1.1 房间：口型、动作、环境音、正式版加载屏；随 EFT11 附加包提供（见安装）
-- **.dlg 剧本** —— 节点、选项、条件门（等级 / 好感 / 任务状态 / `ifitems`）、分支记号（`set:` / `ifvar:`）、一次性选项（`once` / `always` / `first`）、图片 / 视频 / 3D 场景背景、语音+BGM、好感度（`standing:`）、任务推进（`accept:` / `complete:` / `handover:` / `setstatus:`）、1.1 的「关键抉择」确认窗（`confirm: 键名 [-> 节点]`：问话走文案键，图放 `config\VisitAPI\choices\键名_yes.png` / `_no.png`）、跨剧本跳转（`-> 商人id:节点`：对话不关、切到另一个商人剧本的节点，名字头像跟着换）
-- **一份剧本多种语言** —— 任何一句显示文字的下一行写 `en: 译文`，游戏按自己的语言显示译文，没译的句子显示原文；SPT 的 17 种语言代码都行
-- **原生 Narrate 管线** —— 原版商人走 EFT 内置的访问系统 + 零售对话数据回放（口型 / 字幕 / 分支变量全原生），含 1.1 的「关键抉择」确认窗
-- **任务系统** —— 内容包里的任务 JSON，接取 / 上交 / 完成全部走原生网络事务；任务图片、带 3D 模型的任务物品和它们的战局刷新点；在战局里完成的任务，奖励在战局结束时用邮件发
-- **任务区域** —— 包里的 `zones\*.json` 在地图坐标放置到访 / 放置物品区域，进图时按游戏自己的触发器生成，可带战局内字幕、语音和互动提示，也可以限定在一天里的某个时段（`hours`）
-- **剧情刷兵点** —— 包里的 `spawns\*.json` 在任务处于指定状态时，在地图坐标附近刷出一组机器人并让它们守在原地，同样可以限定时段
-- **AI 队友** —— 剧情可以放开至多四名队友，玩家在主菜单左下角的队伍面板邀请进队，下一局以 PMC 进图时刷在身边、按队形跟着走、听语音轮盘指挥（跟我走 / 原地待命 / 集合 / 冲）、自己打药换弹、永远不打真人。用什么兵、什么难度、叫什么代号、提示里怎么称呼，由包的 `pack.json` 写（见「内容包」）；不写就是游戏自带的 Rogue，不用装任何别的模组。装了 SAIN 的话交火由 SAIN 接手、性格调成最敢冲的那档；不装就是这个兵种自己的原版 AI 来打
-- **战局内 / 藏身处触发点** —— `trigger:` 在地图坐标放置对话点（距离 + 视角锥 + 任务门控），或 `enter <秒>` 在战局开始若干秒后起爆；`once` 让触发点每个档案只触发一次
-- **商人定时联系** —— 剧情任务的前置带 `availableAfter` 时任务会等定时走完，到点后商人卡片上和玩家名旁边亮起 1.1 的金色电话角标，去找商人对话接下任务；只能靠对话接 / 交的任务也由这枚金色电话指路
-- **聊天邀请** —— 和 1.1 一样，剧情任务一可接，商人就在聊天里给你来信；信上的「访问」带你进商人房间，没有房间的联系人（电台、笔记本）点「回复」当场开对话，带语音和字幕
-- **包里带商人** —— 内容包可以自带商人（基础文件、头像、各语言的名字）和他们对话用的语音
-- **原生字幕框旁白** —— `>` 旁白行走游戏自己的字幕条；点击或按空格推进
-- **任务横幅** —— 任务开始 / 达成 / 完成 / 失败用正式版观感的横幅播报，借原生通知底盘，一条一条排队弹出
-- **章节系统（剧情页）** —— 1.1 正式版剧情页：章节图标列、横幅、主 / 可选目标、带相关物品的日记、未读提示、章节横幅与音效、多个结局；1.1 原版章节位置固定，自制章节排在它们后面（或按自己的 `order`）；剧情任务不进支线和商人列表；已读状态跟档案走
-- **剧情解锁商人与地图** —— 由剧情任务解锁的商人在新档案里一开始是锁着的；任务也可以解锁地图（实验性，只对新建角色）
-- **进度持久化** —— 对话变量与 1.1 风格的变量组经服务端回放写入档案，跨会话不丢
-- **内容包** —— 服务端加载的一切都住在 `packs\<包名>\` 里，带一份 `pack.json`；丢一个文件夹进去就生效，拿走就没了；包与包之间撞了东西启动时点名报出来
+### 对话
 
-## 剧本编辑器
+- **访问对话** - 自定义商人也能用原版的「访问」按钮，点开就是你写的对话。
+- **给原版商人加话** - 在 Prapor、Therapist 等 12 位原版商人的入口页加上自己的选项，几个包可以同时加。
+- **分支选项** - 选项能按任务进度、背包物品和玩家之前的选择出现或隐藏，开场白还能按等级和好感换。
+- **选项做事** - 点一句话就能接任务、交任务、上交物品、加减好感。
+- **关键抉择窗** - 做重要决定之前，弹出带两张图的确认窗。
+- **背景和声音** - 每段对话都能配图片、视频、音乐、语音，也能放自己做的 3D 场景。
+- **原版动作和语音** - 给原版商人写的台词，可以用他自己的动作和俄语原声。
+- **多语言** - 一种语言一份译文，游戏自动显示对应的那份，没译的先用英文顶上。
 
-**[VisitAPI Editor](https://github.com/TricolourSky/VisitAPI-Editor)** 是官方配套工具——本地网页端的 `.dlg` 剧本 / 任务 / 章节可视化编辑器，带语言页签、实时预览，以及从这个框架踩过的坑里总结出来的校验规则。它随框架发布包一起给。写剧情从它开始，比手写脚本舒服得多。
+### 任务和章节
+
+- **任务** - 标准 SPT 任务格式，目标、奖励、邮件都能写。
+- **剧情章节** - 显示在原版剧情页里，带横幅、目标、日记和相关物品，可以做多个结局。
+- **多选一目标** - 几个目标编成一组，做完任意一个就算过。
+- **聊天邀请** - 任务可以接的时候，商人在聊天里发信，点一下就进对话。
+- **定时联系** - 商人隔一段时间再来找玩家，头像上亮起金色电话。
+- **剧情道具** - 任务物品可以带自己的模型，并指定在地图上的刷新点。
+
+### 战局和藏身处
+
+- **触发点** - 玩家走到指定位置，就能打开对话，或者接任务、交任务。
+- **提示小窗** - 进图、走到某处、任务推进时，屏幕右侧弹出一张小卡。
+- **战局角色** - 剧情角色可以出现在战局里，按 F 就能聊。
+- **剧情刷兵** - 按任务进度在指定位置刷出敌人或同伴，还能让他们沿路线走。
+- **AI 队友** - 剧情可以解锁最多 4 名队友，跟你一起进战局，听语音指令行动。
+- **藏身处角色** - 角色会在藏身处走动、坐下、看向玩家，按 F 聊天。
 
 ## 安装
 
-1. 从 [Releases](https://github.com/TricolourSky/VisitAPI/releases) 下载：
-   - `VisitAPI-x.y.z.zip` —— 客户端插件 + 服务端模组 + 剧本编辑器 `VisitAPI.Editor.exe`。**必装。** 解压到 SPT 根目录。它**不包含**任何剧本、任务、房间和文案，只有它们该放的文件夹。编辑器落在 `EscapeFromTarkov.exe` 旁边，双击即在浏览器打开（只监听本机 127.0.0.1）。
-   - `VisitAPI-EFT11-x.y.z.zip` —— **EFT11 附加包**：EFT 1.1 主线（塔科夫之旅、陨落星辰、探秘“迷宫”、神秘蓝焰、意外证人）连同七位商人的 3D 房间和零售商人对话。可选。约 4 GB，GitHub 放不下，单独托管，下载链接在发布说明里。和框架一样解压到 SPT 根目录。不装的话，自定义 `.dlg` 照样能用图片 / 视频背景，但原版商人的访问按钮没有房间可进。
-2. `.dlg` 剧本放 `<SPT>\BepInEx\config\VisitAPI\<商人id>.dlg`；背景和音频放旁边的 `backgrounds\`、`audio\`。
-3. 你自己的任务、文案、区域、图片放进一个包：`<SPT>\SPT_Runtime\user\mods\VisitAPI-Server\packs\<随便起个名>\`（编辑器会替你建）。
+**前提**：SPT 5.0.0（EFT 1.3.5.48982），不依赖别的模组。只有编辑器另外要 .NET 10 桌面运行时（.NET Desktop Runtime 10，x64，[下载](https://dotnet.microsoft.com/download/dotnet/10.0)）—— SPT 自己用不到它，没装的话双击编辑器会弹 .NET 的下载提示。
 
-**从 1.3.6 升级：** 把新的框架 zip 覆盖解压到游戏目录即可，老剧本和内容包不用改。1.3.7 加的都是可选项：`.dlg` 两条语法（`confirm:` 关键抉择窗、`-> 商人id:节点` 跨剧本跳转）、任务 / 包的几个新字段（`visitapi.lockTraders`、刷新点 `oneOf` 分组、计时区 `stay` 和事件刷兵、`pack.json` 里的 AI 队友）、藏身处触发线并进那块区域自己的菜单、聊天邀请的「回复」直接跳进藏身处、包商人没解锁前不出现在交易界面、章节横幅按 1.2 上色。EFT11 附加包 1.2.0 不变。
+从 [Releases](https://github.com/TricolourSky/VisitAPI/releases) 下载 `VisitAPI-1.4.0.zip`，关掉游戏和 SPT 服务端，解压到游戏根目录（`BepInEx` 和 `SPT_Runtime` 所在的那一层），会得到：
 
-**从 1.3.4 升级：** 把新的框架 zip 覆盖解压到游戏目录即可，EFT11 附加包不用动。两处行为变了：`enter <秒>` 的秒数现在从战局正式开始起算（以前从加载时就开始数，剧本里写得偏大的可以调小）；在战局里完成的任务不再当场把奖励塞进背包，统一在战局结束时用邮件发。
+```
+BepInEx\plugins\VisitAPI\VisitAPI.Client.dll    客户端插件
+SPT_Runtime\user\mods\VisitAPI-Server\
+    VisitAPI-Server.dll                         服务端模组
+    packs\                                      内容包放这里，一个包一个文件夹
+    examples\                                   示例包，要用就拷进 packs\
+VisitAPI.Editor.exe                             剧本编辑器（写剧情才用得上）
+```
 
-**从 1.3.3 升级：** 把新的框架 zip 覆盖解压到游戏目录，再把 EFT11 附加包 1.1.0 覆盖解压到旧附加包上（1.1.0 加了探秘“迷宫”，需要框架 1.3.4 或更新）。设置页精简过（见「配置」）。
+VisitAPI 本身不带剧情，装完看不到变化是正常的。
 
-**从 1.3.2 或更早升级：** 把新的框架 zip 覆盖解压到游戏目录，然后把 `VisitAPI-Server\db\`、`images\`、`bundles\` 搬进 `VisitAPI-Server\packs\<随便起个名>\`（布局见下），再把 `BepInEx\plugins\VisitAPI\bundles\` 改名 `ui\`、`scenes\bundles\vendors\` 改名 `rooms\`。1.3.7 起服务端不再读 DLL 旁边老的 `db\`、`images\`、`bundles\`（`db\` 还在的话日志会提示）；客户端的老文件夹名 1.3.x 照读。以前装过实验版 1.1 主线数据（在 `db\` 里）的，删掉它、改装 EFT11 附加包。
+- **装内容包**：把包的文件夹放进 `packs\`，然后**重启 SPT 服务端、再开游戏**。服务端只在启动时读一次内容包；游戏一打开就把对话、触发点这些表读一遍（图片、声音第一次用到时才去取）。
+- **撤内容包**：关掉服务端和游戏，把文件夹从 `packs\` 拿走。注意两点：
+  - 包里带了自己的物品（`items\`）的话，先把这些物品从存档里清掉（仓库、任务仓库、邮件附件）。SPT 读到不认识的物品会读档失败。
+  - 包里的任务留在存档里的记录（包括添加包自动造的隐藏任务），下次用这个存档登录游戏时 SPT 会自己清掉。
+- **编辑器**：放在游戏根目录（它从自己的位置找游戏）。双击打开，默认开自己的窗口（要 WebView2 运行时，没有就用浏览器打开），只在本机 `127.0.0.1` 上，关掉窗口就退出。先点顶栏的「内容包」牌子选一个内容包（对话、章节、任务、提示窗四页用的是同一个包），对话页读写的就是这个包的剧本。新建一个包：在牌子的下拉卡里点「＋ 新建内容包…」、填个名字，编辑器会建好文件夹和一份最小的 `pack.json`，并换过去。编辑器自己的设置、日志和备份放在 `%LOCALAPPDATA%\VisitAPI Editor\` 里（每个游戏目录一个文件夹，「介绍」页最后一行能直接打开），游戏根目录只留这一个 exe；删编辑器时想清干净，就把这个文件夹和 `%TEMP%\.net\VisitAPI.Editor\` 一起删。
+- **从 4.1 升级**：4.1 的剧本在编辑器「对话」页点「打开」，选「从 4.1.6 导入…」就能转成新写法；4.1 的任务和章节不会跟着转换，要在编辑器里重新做。4.1 用的 EFT11 附加包，5.0 不用装。
 
-## 内容包
-
-一个包 = `SPT_Runtime\user\mods\VisitAPI-Server\packs\` 下的一个文件夹：
+## 内容包长什么样
 
 ```
 packs\<包名>\
-  pack.json          name、version、requires（如 "~1.3.4"）、author、description {ch, en}，可选 escort（AI 队友，见下）
-  LICENSE            可选，发布的包带上
-  quests\*.json      SPT 任务文件（章节就是加了几个开关的任务，见下）
-  locales\<语言>.json  任务文案、日记正文、目标提示、包里商人的名字
-  dialogues\*.json   零售格式的对话，给原生 Narrate 管线用
-  traders\<id>\      包自带的商人：base.json + avatar.png（服务端已有同 id 商人就跳过）
-  voice\<商人id>\    没有房间的商人对话用的语音（.ogg / .wav / .mp3），文件名 = 对话里引用的语音 id
-  zones\*.json       任务区域（地图、坐标、尺寸，可带字幕和时段 hours {from, to}）
-  spawns\*.json      剧情刷兵点（map、at {x,y,z} + radius、role、min / max、difficulty、quest + statuses，可选 hours 和 minX / maxX / minZ / maxZ 边界）
-  items\*.json       任务物品模板；loot\*.json 它们的战局刷新点（刷新点上可写 "visitapi": {"oneOf": "<组名>"}：同组每局只刷其中一个，按 probability 加权）
-  bundles\ + bundles.json   这些物品的 Unity 资源包
-  variables\groups.json     1.1 变量组（组的值 = 成员变量之和）
-  images\banners\    任务横幅（任务的 image 字段，路由 /files/quest/icon/<名字>）
-  images\icons\      章节图标（visitapi.icon，路由 /files/quest/chapters_icon/<名字>）
 ```
 
-包按名字顺序加载。两个包带了同一条任务 / 区域 / 物品 / 图片 / 文案键，服务端日志里点名、先来的赢。`requires` 对照框架版本检查（`~1.3.4` = 1.3.4 起的任何 1.3.x），对不上只记日志、照样加载。包的客户端文件住在 `BepInEx\plugins\VisitAPI\rooms\`（商人房间），框架自己的界面包在旁边的 `ui\`。
+| 文件 / 文件夹 | 放什么 | 谁来写 |
+|---|---|---|
+| `pack.json` | 包的名片（见下） | 编辑器建，你来填 |
+| `scripts\` | 剧本 `<商人id>.dlg` 和它的译文 `<商人id>.<语言>.loc`。游戏不读，编辑器读写 | 编辑器对话页 |
+| `quests\`、`locales\` | 任务、文案（`quests\<商人id>_starter.json` 是剧本编出来的，别手改） | 编辑器任务页 |
+| `zones\` | 任务区域、对话触发点（`<商人id>.json` 是剧本编出来的）；字幕、「按 F 使用」点、计时区另建文件手写 | 编辑器 / 手写 |
+| `hints\` | 提示小窗：`.hints` 原稿 + 编出来的 `.json` | 编辑器 |
+| `dialogue\` `media\` `finish\` `fail\` `confirm\` `standing\` `talk\` `screens\` `scene\` | 剧本编出来的原生数据 | 编辑器保存时生成，**别手改** |
+| `editor-build.json` | 编辑器的账本：哪些文件是它生成的（游戏不读） | 编辑器 |
+| `images\dialogue\` | 对话背景 `.png` / `.jpg`，视频 `.mp4` / `.webm` | 你放 |
+| `images\choices\` | 关键抉择窗的两张图 `<键名>_yes.png` / `<键名>_no.png`（700×410） | 你放 |
+| `images\banners\`、`images\icons\` | 任务横幅、章节图标 | 你放 |
+| `audio\` | 对话里的语音和音乐，只支持 `.wav`（PCM 8/16/24/32 位或 32 位浮点） | 你放 |
+| `voice\<商人id>\` | 自定义商人台词上 `voice` 用的录音（见「自己的配音和嘴型」一节） | 你放 |
+| `scenes\` | 自制 3D 场景包（剧本文件头 `scene` 用） | 你放 |
+| `npcs\` `spawns\` `routes\` `effects\` `playerspawn\` `companions\` | 战局 NPC 对话、剧情刷兵、路线、对话后的身体效果、固定出生点、战局同伴 | 手写 |
+| `hideout\` `poses\` `motions\` | 藏身处里的角色：能对着按 F 聊天；写了站点和路线的会自己走动、到了沙发就坐下、玩家走近会看过来；和他们的姿势、动作 | 手写 |
+| `items\` + `bundles.json` + `bundles\`、`loot\` | 任务物品（模板、模型）和它们在地图上的刷新点 | 手写 |
+| `variables\`、`botloot\` | 变量组、改 BOT 身上带的物品 | 手写 |
 
-**AI 队友**写在 `pack.json` 里。每一项都可以不写；几个包都写了 `escort` 的话，按包名排序第一个算数：
+- 标「手写」的这几类目前还没有格式说明，只能照现成的包写。
+- 标「手写」的 `spawns` 的 `map`、`zones` / `npcs` 的 `locations` 写游戏的地图 id（不分大小写：海关 `bigmap`、工厂 `factory4_day`、藏身处 `hideout`）；写错了开服日志会点名。
+- 包按文件夹名的顺序加载。两个包带了同一个 id（任务、物品、文案键、剧情刷兵、战局 NPC……），服务端日志里点名，先加载的那个算。路线不算撞：刷兵用的路线先找自己包里的，自己包里没有才按名字借别的包的（好几个包都有时用排在前面的那个，日志提醒一句）。手写的 spawns / effects 里 `talk` / `join` 也能指加话剧本的节点（`script` 写商人 id，先找自己包里的剧本）。
+- `packs\` 里每个文件夹都当一个包，别把备份、副本放进去；两个包的包名一样时，后一个整个不加载（日志点名）。
+- **包的文件夹名发出去以后别改**：加话剧本和提示小窗的 id 是按它算的，改了玩家存档里的进度就对不上了。
+- 带模型包（`bundles.json` + `bundles\`）的包，文件夹名用英文、不带空格。
+- 包里放 `traders\` 不会登记商人，开服只会提醒一句（见下一节）。
 
-```jsonc
-"escort": {
-  "role": "exUsec",                              // 兵种（WildSpawnType）；模组加的兵种照写
-  "difficulty": "normal",                        // easy / normal / hard / impossible
-  "names": ["Ghost", "Raven"],                   // 写死的代号；不写就从兵种自己的名字表里抽
-  "nameTypes": ["exusec"],                       // 从哪些名字表里抽（SPT bots\types 下的文件名）
-  "excludeNames": ["Abyss"],                     // 不要的名字，比如剧情人物
-  "label": { "ch": "队友", "en": "Teammates" }   // 「已就位」和语音指挥的提示里怎么称呼他们
+**pack.json**
+
+```json
+{
+  "name": "My Story",
+  "version": "1.0.0",
+  "author": "",
+  "description": { "ch": "一句话介绍", "en": "One-line description" },
+  "requires": "~1.4",
+  "needs": ["Another Pack"]
 }
 ```
 
-对话里写 `set: escort_max=N`（1～4）就放开了：好友名单里出现队友，可以邀请进队；也可以 `set: escort=N` 直接下单。测试时控制台 `visit_setvar escort_max 4`、`visit_setvar escort 2` 效果一样。包里用了别的模组加的兵种，就要装那个模组和它要求的依赖。
+- `name`：包名，不写就用文件夹名。
+- `requires`：要哪个版本的 VisitAPI，可以不写；写了对不上，开服报错但照样加载。
+- `needs`：建议一起装的包（写包名或文件夹名），没装只提示。
+- `version` / `author` / `description`：给人看的，VisitAPI 不读。
+- `escort`（可选）：AI 队友的设置（`role` 兵种、`difficulty` 难度、`names` / `nameTypes` / `excludeNames` 起名、`label` 称呼、`allies` 同阵营的兵种）。`allies` 写兵种名（不分大小写）：VisitAPI 不强行让队友和这些兵种互为敌人，照游戏自己的敌我来；不写就谁都不算同阵营。比如队友是黑色军团时写 `"allies": ["blackDivision", "bossBullyBlackDiv", "followerBullyBlackDiv", "pmcBotBlackDiv", "pmcBotBlackDivSeason"]`（游戏里名字带 BlackDiv 的全部兵种）。几个包都写了，按文件夹名排在最前面的那个算。队友要剧本里 `set escort_max=N`（1～4）才解锁，只认自定义商人的剧本。
+- 没有 `pack.json` 的文件夹服务端照读（用文件夹名当包名）；在编辑器里选中它时会自动补一份最小的 `pack.json`。
+
+## 自定义商人的内容包
+
+商人用**你自己的商人模组**登记（名字、头像、货架……），照 SPT 官方的商人模组教程写就行，VisitAPI 不管这些。要配合的只有几点：
+
+- 商人在 SPT 的 `TraderRegistration` 那一档登记。VisitAPI 在后面的 `PostLoad` 档才把对话挂到商人身上；那时商人还不在商人表里，对话就挂不上（开服日志会说「不在商人表里」）。
+- 商人 `base.json` 的 `mainDialogue` 留空：VisitAPI 开服时自动填成剧本编出来的那段对话。
+- 剧本文件叫 `<商人id>.dlg`，文件头写 `trader  名字  商人id`。这个名字只在编辑器里显示，游戏里的名字（和各语言译名）来自你的商人模组。
+- 一个自定义商人的剧本只放在一个包里：两个包都写，后加载的那份接不上。
+- 装好以后，商人页的「访问」按钮就能点，点了开对话。商人要靠包里的任务解锁的话（任务奖励里解锁这个商人），解锁前 VisitAPI 会把他从商人列表里藏起来；老存档里没有这个商人的记录，VisitAPI 开服时补上。
+
+## 给原版商人加对话（添加包）
+
+原版商人的入口页上有一行原版留的「嵌入任务」占位，游戏会把挂在任务上的对话嵌到那里。VisitAPI 走的就是这条原版的路：你写一份「加话剧本」，服务端开服时自动造一条看不见的隐藏任务把它挂上去。原版的对话文件一行都不改；几个包给同一个商人加话，各挂各的，不打架。
+
+### 写法
+
+完整示例在 [`examples\Prapor Addon\`](examples/Prapor%20Addon/)，整个文件夹拷进 `packs\` 就能用。剧本 `scripts\54cb50c76803fa8b248b4571.dlg`：
+
+```
+addon
+trader  Prapor  54cb50c76803fa8b248b4571
+start   open
+
+<open>
+- （VisitAPI 示例）最近怎么样？  -> chat
+
+<chat>
+还凑合。最近路上不太平，出门多带几个弹匣。  -> chat2  anim SmallYes2  voice GreetPos1
+
+<chat2>
+有正事就说，没事别耽误我做生意。  anim GetOut4  voice AboutOrd5
+- 回到正题。  -> @start
+- 我先走了。
+```
+
+进游戏后，Prapor 的入口页最上面多出「（VisitAPI 示例）最近怎么样？」。点进去他说两句（带原版动作和俄语原声），「回到正题。」回到他的入口页，「我先走了。」关掉对话。
+
+- 文件头写一行 `addon`。编辑器存盘时发现商人是能加话的原版商人，会自己补上。文件名和 `trader` 行照常写商人 id。
+- **开场节点**（`start` 指的那个）里的选项，就是嵌进入口页的那几句：
+  - 只能写玩家选项，不能写台词、旁白；
+  - 每个选项都要 `-> 节点`，进本剧本的另一个节点；
+  - 选项上只能写 `if` / `ifnot` / `ifvar` / `done` / `once` / `set`（管什么时候出现、记个变量）。接任务、交东西、改好感这些写到后面的节点里。
+- 回入口页写 `-> @start`。不能跳回开场节点，也不能跳到别的剧本。
+- **不能写**（编译直接报错）：旁白 `>`（原版商人的对话没有旁白，要交代的写进台词或选项）、`when` / `first` / `tab` / `scene`、打开对话的触发点（接任务 / 交任务 / 让任务失败、开章节的触发点照常能写）。
+- **别用** `bg`、`bgm`、`audio`：编译器不拦，但原版商人有自己的 3D 房间。`bg` 会拿一张平面图盖住房间；`audio` / `bgm` 从插件的喇叭出声，不是商人嘴里说的，`bgm` 回到入口页还接着放。配音用下一节的 `voice`。
+- 剧情页任务目标旁的「对话」按钮（文案 `<条件id> talk`）只给自定义商人：加话剧本里的任务不会出这个按钮。商人头像上的金色电话（`dialogOnly` 任务、定时任务）原版商人也会亮，意思是「去他那儿对话」：点商人照常进 3D 房间，加的选项就在入口页上；「访问」按钮变金色只有自定义商人。
+- 战局里「按 F 使用」的点（区域 `subtitles` 里的 `interact`）可以不写 `trader`：游戏的「按 F」提示不看商人，写不写都一样。
+
+### 能加话的商人
+
+| 能加 | 加不了 |
+|---|---|
+| Prapor、Therapist、Fence、Skier、Mechanic、Ragman、Jaeger、Lightkeeper（灯塔看守人）、BTR（`trader_btr`）、Kerman（`trader_kerman`）、Voevoda（`trader_voevoda`）、科学家（`trader_scientist`） | Peacekeeper、Ref、Taran（原版没有入口对话）；电台（`trader_radio`，入口页没有能嵌选项的位置） |
+
+加的选项出现在原版「嵌入任务」那一行的位置：多数商人是入口页第一个选项，Mechanic 是第三个，Lightkeeper 和科学家是第二个。编辑器不让你给加不了的商人存加话剧本。
+
+### 存档里会多什么
+
+每份加话剧本对应一条隐藏任务（挂在 `trader_player` 名下，任务列表里看不见）。SPT 发任务时会把它开成「进行中」写进存档，之后一直停在那里，不影响别的任务；撤包后下次用这个存档登录游戏时 SPT 自己清掉。
+
+## 原版动作 · 语音
+
+在 NPC 台词后面写：
+
+```
+还凑合。最近路上不太平，出门多带几个弹匣。  -> chat2  anim SmallYes2  voice GreetPos1
+```
+
+- `anim 动作名` 是商人的身体动作，`voice 语音名` 是原版录好的语音（俄语）连同嘴型。一句各写一个，只能写在台词上（旁白、选项、节点头写了编译报错）；同一句 `voice` 和 `audio` 只能二选一。
+- 名字要用**说这句话的那个商人**原版用过的：每个商人的动作是他自己那套（Prapor 的动作 Therapist 做不了），语音也是各录各的。
+- 时长不用填：服务端开服时照原版用过这个名字的那句填上，字幕跟语音一样长。名字不对，开服日志里点名，那句照常显示，只是没有声音或动作。
+- 只在有 3D 房间的原版商人那里看得到：Prapor、Therapist、Fence、Skier、Mechanic、Ragman、Jaeger（Peacekeeper 也有房间，但加不了话）。Lightkeeper、Kerman、Voevoda、科学家原版只有语音、没有动作，他们的平面对话屏里放不放还没实测；BTR 两样都没有。
+- 编辑器里不用记名字：台词框右上角最右边的「原版动作 · 语音」，列出这个商人原版的动作和语音，连同原版用到它的那句台词，可以搜。
+- 一个节点只写一句台词。连着说的几句，拆成几个节点、用 `-> 下一个节点` 接上，游戏里照原版直接接着说（一个节点写两句的话，编辑器只能看、不能改）。
+
+## 自己的配音和嘴型（接口）
+
+VisitAPI 只负责把名字交给游戏，不做「录音变嘴型」。
+
+- 原版商人：写 `voice 名字 秒数`（比如 `voice my_line_01 4.2`，秒数不超过 600）。服务端不查原版、不提醒，名字原样交给游戏，这句停 `秒数` 秒，字幕也是。要商人在 3D 房间里开口、嘴在动，得由你自己的客户端插件把录音和 uLipSync 算好的嘴型，用这个名字登记进那个商人的口型表（房间里商人身上的 `LipSyncDictionary`；游戏自带 uLipSync）。这条路 VisitAPI 没有实测过。
+- 自定义商人：写 `voice 名字`，插件放包里 `voice\<商人id>\<名字>.wav` 的录音（只支持 WAV；平面对话屏里放，没有嘴型）；包里没有这个文件，开服日志提醒。自定义商人写 `anim` 没有效果，开服日志也会提醒。
+
+## 示例
+
+- [`examples\Prapor Addon\`](examples/Prapor%20Addon/)：给 Prapor 的入口页加一句闲聊，他回两句，都带原版动作和语音。不接任务，不写存档变量。整个文件夹拷进 `packs\`，重启服务端、再开游戏，去 Prapor 那里点「访问」就能看到；不要了把文件夹拿走就行。
+
+## 设置
+
+`BepInEx\config\com.sora.visitapi.cfg`，第一次开游戏后生成：
+
+| 键 | 默认 | 管什么 |
+|---|---|---|
+| `[Dialogue]` `VoiceVolume` | `1` | 对话语音的音量（0～1），再乘游戏自己的音量 |
+| `[Dialogue]` `BgmVolume` | `0.5` | 对话背景音乐的音量（0～1），再乘游戏自己的音乐音量 |
+| `[Dialogue]` `Scenes` | `true` | 加载作者做的 3D 场景；关掉就一律用平面背景 |
+| `[General]` `Verbose` | `false` | 往日志里多写排查用的信息，报问题时再打开 |
+| `[Triggers]` `SpawnCheckDelaySeconds` | `20` | 玩家一进图就站在触发区里时，至少过这么多秒才触发 |
+| `[Triggers]` `SpawnCheckDistanceMeters` | `10` | 同上，还要离开出生点这么多米 |
+
+写触发点要坐标：在藏身处或战局里按 **F11**，`BepInEx\LogOutput.log` 里会多一行 `[coord] (x, y, z)  location=…`。
+
+## 已知问题
+
+- **FIKA**：自己玩或者当主机可以用。加入别人的房间还没有完整适配，战局里的剧情角色和刷兵以主机的进度为准。
+- **部分内容还要手写**：战局角色、剧情刷兵、藏身处角色和剧情道具，编辑器里还没有入口，目前只能照现成的包改。
 
 ## 从源码构建
 
-需要本机 SPT 4.1.x 安装（取引用 DLL），以及与本仓库并列、文件夹名为 `VisitAPI Editor` 的 [VisitAPI Editor](https://github.com/TricolourSky/VisitAPI-Editor) 仓库。有两块共享源码是从那边链源码编进来、而不是引用 DLL：`.dlg` 解析器（`src/VisitAPI.Dlg`）和内容包布局（`src/VisitAPI.Packs`）。一份剧本、一个包是什么意思，两边必须逐字一致，所以改动放在那边、两边一起重编。
+要 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) 和一份装好的 SPT 5.0.0。编客户端之前先开一次游戏：它引用的 `BepInEx\interop\` 是第一次启动时生成的。服务端引的是官方 NuGet 包。
 
 ```
-dotnet build Client\VisitAPI.csproj        -c Release -p:EftDir=<你的SPT目录> [-p:DlgSrc=<VisitAPI.Dlg源码目录>]
-dotnet build Server\VisitAPI-Server.csproj -c Release -p:SptDir=<你的SPT目录>\SPT_Runtime [-p:PacksSrc=<VisitAPI.Packs源码目录>]
+dotnet build Client\VisitAPI.Client.csproj -c Release -p:GameDir=<SPT 目录>
+dotnet build Server\VisitAPI.Server.csproj -c Release -p:SptDir=<SPT 目录>\SPT_Runtime
 ```
 
-游戏目录存在时构建会自动部署 DLL（`-p:SkipDeploy=true` 可跳过；服务端在跑时拷不进去）。不在仓库里、要从发布包取的东西：两个界面包（`BepInEx\plugins\VisitAPI\ui\*.bundle`，客户端构建会从 `content\ui\` 顺手拷贝，有就拷），以及几样从游戏里提取、内嵌进 DLL 的图片和音频（效果贴图、1.1 角标、关键抉择窗的美术、1.1 聊天窗的美术、对讲机语音）。没有它们插件照样能编能跑——每样缺失记一条警告，对应的画面退回默认或跳过。
+编完会直接把 DLL 拷进游戏目录；只编不拷，加 `-p:SkipDeploy=true`。
 
-## .dlg 快速上手
-
-```
-trader: 5ac3b934156ae10c4430e83c "示例商人"
-  en: Example Trader
-start: root
-
-<root> bg: room.png
-> 旁白 —— 走游戏自己的字幕条。
-  en: Narration - plays in the game's own subtitle bar.
-你来了。今天要点什么？
-- 看看货。 -> @trade
-- 有活给我吗？ -> @tasks
-- 没事，走了。
-```
-
-文件名取商人的 24 位十六进制 id，放进 `BepInEx\config\VisitAPI\` 即可。译文行写在它翻译的那一行正下方，`<语言代码>: 文字`（缩进随意；代码：`ch cz en es es-mx fr ge hu it jp kr pl po ro ru sk tu`），没译文的句子显示原文。完整语法（条件门 / 触发点 / 任务 / 好感度 / 多媒体）见编辑器内文档。
-
-## 章节系统（剧情页）
-
-章节 = 一条普通任务 JSON 加几个开关，它目标里的「完成任务」就是子任务清单：
-
-```json
-"visitapi": { "chapter": true, "icon": "/files/quest/chapters_icon/ch1.png", "order": 1 },
-"image": "/files/quest/icon/ch1_banner.png",
-"notes": { "Started": "<24位hex日记id>", "Success": "<24位hex日记id>" },
-"conditions": { "AvailableForFinish": [
-  { "conditionType": "Quest", "target": "<子任务A的id>", "status": [4], "id": "<24位hex>", "index": 0 },
-  { "conditionType": "Quest", "target": "<子任务B的id>", "status": [4], "id": "<24位hex>", "index": 1 }
-] }
-```
-
-- 任一子任务开始，章节自动开始；子任务全部完成，章节自动交（邮件、奖励照原生走）；标为终章的子任务一完成章节就结束，终章可以有多个
-- `notes`：任务到达 Started / Success / Fail 时解锁一条日记；目标条件上也可以带 `questNoteId`（目标打勾那一刻解锁）。日记正文放 locale，键就是日记 id。可选子目标（带 `parentId`）上写 `doneWithParent: true`，父目标一完成它就按完成打勾，而不是 1.1 的「跳过」
-- 子任务的 `visitapi` 开关：`autoStart`（所属章节已开始、自己的前置也满足时自动接下；没有任务前置的子任务还要等章节清单里排在它前面的那条结束）、`autoFinish`（一达成就自动交）、`startAfter`（一个任务 id 或一组：其中任一完成就接下这条任务）、`anyOf`（`true`，或一组目标 id：其中任一完成即算完成）、`items`（相关物品模板 id，`craft:` / `offer:` 前缀标类型）、`noteLinks`（每条日记各自挂的相关物品）、`unlockTraderOnReady`（任务达成即解锁商人）、`lockTraders`（一组商人 id：任务完成时把这些商人锁回去，和 `unlockTraderOnReady` 相反）、`setVariables`（`{ "Started" / "Success" / "Fail": { "<变量id>": 值 } }`：任务进入该状态时给档案变量赋值，相当于 1.1 的 GlobalVariable 奖励）
-- 聊天邀请：任务带上 1.1 的 `mailSettings`（`isEnabled`、`fromTraderId`、`entryPoint`、`dialogueId`、`dialogueTraderId`），locale 里写 `<任务id> whileAvailableMessageText` 作信的正文；任务一可接，这位商人就寄出这封信，每个档案只寄一次。`entryPoint` 为 `InLobby` 时信上是「访问」按钮（进商人房间），`ViaRadio` / `ViaNotebook` 是「回复」按钮（当场开对话）。对话商人有 `.dlg`、且剧本里有一条挂着这条任务的藏身处触发线（`trigger: hideout … if <任务id>=AvailableForStart`）时，「回复」改成进藏身处、把你放到那条线的位置前并触发它
-- `unlockDialogue`：一组商人 id，这条任务完成后这些商人的访问按钮才出现；`unlockLocations`：这条任务解锁的地图（只对新建角色）
-- `order`：自制章节在剧情页的位次，小的在前（1.1 原版章节固定是 1～9；没写 `order` 的按配置项 `CustomChapterOrder`，默认 100）；`dialogOnly`：接交只走对话，任务列表里不放按钮，由那位商人头上的金色电话指路；这种任务里「去和某人谈」的目标要等对话把任务收掉才打勾
-- 章节上的 `mailRewardsOnly`：这一章和它的子任务的来信，只在带奖励附件时才寄
-- 顶层 `isStoryQuest` 标记 1.1 剧情任务：没有物品奖励的完成信不寄；`notDisplayedQuest` 把任务藏出列表
-- locale 里的目标文案：`<条件id> desc`（小字）、`<条件id> talk`（给这一行留一个直接打开对话的按钮，内容就是按钮上的字；不写就没有按钮）
-- 子任务失败不影响章节；想让被作废的子任务不挡住章节完成，把章节里那条「完成任务」条件的 `status` 写成 `[4, 5, 6]`
-- 横幅放包的 `images\banners\`，章节图标放 `images\icons\`；所有 id 必须 24 位十六进制
-- 想让剧情任务回到普通列表：`BepInEx\config\com.sora.visitapi.cfg` 里关掉 `HideStoryQuestsInLists`
-
-这些编辑器都会替你写，上面的清单是给手读文件的人看的。
-
-## 配置
-
-`BepInEx\config\com.sora.visitapi.cfg` 里有五项，前三项在 `Chapter` 段，后两项在 `Badge` 段：
-
-| 键 | 默认 | 作用 |
-|---|---|---|
-| `ShowUnstartedChapters` | `false` | 剧情页也显示还没开始的章节 |
-| `CustomChapterOrder` | `100` | 自制章节在剧情页的位次，小的在前（章节自己写了 `order` 的以它为准）；1.1 原版章节固定是 1～9 |
-| `HideStoryQuestsInLists` | `true` | 剧情任务不进普通任务列表和商人列表 |
-| `CallBadge` | `true` | 商人头上的金色电话角标；关掉后连同它的检查一起停 |
-| `HandoverBadge` | `true` | 商人头上的「可上交」角标；这项检查最重，商人页面卡顿时可以先关它 |
-
-其余都是固定的：界面和 `.dlg` 译文跟随游戏语言，访问画面的相机和光照按 1.1 的效果，聊天邀请一直开着。填触发点坐标时在藏身处或战局里按 **F11**，`BepInEx\LogOutput.log` 会记一行 `[coord] (x, y, z)  location=…`，是相机位置。除这一行外，VisitAPI 只在出问题时写日志。
+| 文件夹 | 是什么 |
+|---|---|
+| `Client\` | 客户端插件（BepInEx 6，IL2CPP） |
+| `Server\` | 服务端模组 |
+| `Compiler\` | `.dlg` 剧本的编译器。[编辑器](https://github.com/TricolourSky/VisitAPI-Editor)编译时用的也是这份源码 |
+| `tools\DlgConvert\` | 把 4.1 的剧本转成新写法，编辑器的导入用的就是它 |
+| `examples\` | 示例内容包 |
 
 ## 参与开发
 
-欢迎提 Bug、功能建议和 Pull Request，见 [CONTRIBUTING.md](CONTRIBUTING.md)。请不要在 issue 或 PR 里附游戏文件、反编译源码或提取出来的资源。
-
-## 免责声明
-
-本仓库**不包含任何 BSG 游戏资产**。商人房间、零售对话数据与 EFT 1.1 主线数据作为 EFT11 附加包单独分发（它的数据和工具源码：[Storyline-Backport](https://github.com/TricolourSky/Storyline-Backport)）。本项目与 Battlestate Games、SPT 官方无关。
+欢迎提 issue 和 PR，先看一眼 [CONTRIBUTING.md](CONTRIBUTING.md)。不要在 issue 或 PR 里附游戏文件、反编译源码和提取出来的素材。
 
 ## 许可
 
-MIT（见 [LICENSE](LICENSE)）。
+VisitAPI 和 VisitAPI Editor 使用 [MIT 许可证](LICENSE)，Copyright (c) 2026 TricolourSky。用 VisitAPI 做的内容包归它自己的作者，许可看各自的说明。
+
+仓库里没有游戏素材。本项目和 Battlestate Games、SPT 团队没有关系。

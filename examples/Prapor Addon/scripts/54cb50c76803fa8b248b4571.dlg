@@ -1,0 +1,14 @@
+addon
+trader  Prapor  54cb50c76803fa8b248b4571
+start   open
+
+<open>
+- （VisitAPI 示例）最近怎么样？  -> chat
+
+<chat>
+还凑合。最近路上不太平，出门多带几个弹匣。  -> chat2  anim SmallYes2  voice GreetPos1
+
+<chat2>
+有正事就说，没事别耽误我做生意。  anim GetOut4  voice AboutOrd5
+- 回到正题。  -> @start
+- 我先走了。

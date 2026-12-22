@@ -1,0 +1,6 @@
+{
+  "name": "Prapor Addon",
+  "version": "1.0.0",
+  "author": "",
+  "description": { "ch": "VisitAPI 示例：给 Prapor 的入口页加一句闲聊（不接任务、不写存档变量）", "en": "VisitAPI sample: adds one small-talk option to Prapor's main dialogue page (no quests, no profile variables)" }
+}
