@@ -229,7 +229,7 @@ Need coordinates for a trigger point? Press **F11** in the hideout or in a raid,
 
 ## Known issues
 
-- **Fika**: every machine that joins the raid needs the client plugin (the folder `BepInEx\plugins\VisitAPI`), a headless host included. Content packs only go on the server. AI teammates only come along when you play alone or host the raid yourself, not in raids you join or raids run by a headless host.
+- **Fika**: every machine that joins the raid needs the client plugin (the folder `BepInEx\plugins\VisitAPI`), a headless host included. Content packs only go on the server. Story characters that show up in the raid and join you come no matter who hosts, headless hosts included. AI teammates you invite to your group from the main menu (`escort`) only come when you play alone or host the raid yourself, not in raids you join or raids run by a headless host.
 - **Some content is still written by hand**: raid characters, scripted spawns, hideout characters and story items have no page in the editor yet. For now, use an existing pack as a reference.
 
 ## Build from source
