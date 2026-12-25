@@ -137,7 +137,7 @@ static class StoryWalk
         var how = new List<string>();
         foreach (var w in b.Bots) how.Add($"{w.Name} {w.How}");
         Plugin.L.LogInfo($"VisitAPI: story walk {b.E.Id} is over ({(how.Count > 0 ? string.Join(", ", how) : "nobody came")}).");
-        StoryEvents.SetVar(b.E.Walk.DoneVar, 1, $"{b.E.Id}: the walk is over");
+        StoryEvents.SetVar(b.E, b.E.Walk.DoneVar, 1, $"{b.E.Id}: the walk is over");
         StoryEvents.Raise(b.E.Id + ".gone");
         return true;
     }
@@ -301,20 +301,21 @@ static class StoryWalk
         }
     }
 
-    /// 玩家看不见这只：玩家死了 / 不在；300 米外；不在玩家视线 60° 内；或者从玩家眼睛到它胸口中间有墙 / 地形挡着
+    /// 玩家看不见这只（联机时房间里的人都看不见）
     static bool Hidden(BotOwner bot)
     {
-        try
-        {
-            var me = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance?.MainPlayer : null;
-            if (me == null || me.HealthController?.IsAlive != true) return true;
-            var eye = me.Position + Vector3.up * 1.5f;
-            var chest = bot.Position + Vector3.up * 1.4f;
-            var to = chest - eye;
-            if (to.magnitude > SightFar || Vector3.Angle(me.LookDirection, to) > SightAngle) return true;
-            return Physics.Linecast(eye, chest, LayersMaskController.HighPolyWithTerrainMask);
-        }
+        try { return Room.People(Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null).TrueForAll(p => HiddenFrom(p, bot)); }
         catch { return true; }
+    }
+
+    /// 这个人看不见这只：300 米外；不在他视线 60° 内；或者从他眼睛到它胸口中间有墙 / 地形挡着
+    static bool HiddenFrom(Player p, BotOwner bot)
+    {
+        var eye = p.Position + Vector3.up * 1.5f;
+        var chest = bot.Position + Vector3.up * 1.4f;
+        var to = chest - eye;
+        if (to.magnitude > SightFar || Vector3.Angle(p.LookDirection, to) > SightAngle) return true;
+        return Physics.Linecast(eye, chest, LayersMaskController.HighPolyWithTerrainMask);
     }
 
     /// 摘大脑（做法同 StoryRush.Detach）+ 暂停巡逻、停步、站直。大脑还没起来返回 false（下一拍再摘）

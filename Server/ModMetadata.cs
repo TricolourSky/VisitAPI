@@ -14,7 +14,7 @@ public record ModMetadata : IModMetadata
     public List<string>? Contributors { get; init; }
 
     /// 内容包 pack.json 的 requires 按这个版本查（ContentPacks.Version 读的是程序集版本，csproj 的 Version 要同步写成一样）。
-    public Version Version { get; init; } = new("1.4.0");
+    public Version Version { get; init; } = new("1.4.1");
     public Range SptVersion { get; init; } = new("~5.0.0");
 
     public bool HasPrepatcher { get; init; }

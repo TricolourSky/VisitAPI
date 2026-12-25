@@ -47,6 +47,8 @@ static class TimedTasks
     /// 内容包里的任务 id（GET /visitapi/quests，取法见 ServerTable）：只替这些接
     static readonly ServerTable<HashSet<string>> packQuests = new("/visitapi/quests", "timed chapter tasks are not started on their own", ReadIds,
         () => new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+    /// 内容包里的任务 id（动态地图标点也用，见 DynamicMapsLink）
+    internal static IEnumerable<string> PackQuests => packQuests.Get();
 
     public static void Apply(Harmony harmony)
     {

@@ -181,8 +181,8 @@ static class EscortCombat
     }
 
     /// 周围安全（Quiet）了换回主武器（返回 true = 这一拍发了切枪）；切回去后没再打过又被切走连着 3 次，这一局不再切。
-    /// ⚠️ 原生打空又有敌人时切副武器（BotReloadMagazine.CanReload → TrySwitchToLauncherOrChangeWeapon），切回来那段在原生大脑里，摘了大脑没人切，所以由这里切；
-    /// ChangeToMain 先用散装子弹压满弹匣（TryFillMagazines），到手上不满的由 EscortFollow / StoryPerch 的换弹那一步换上
+    /// ⚠️ 原生打空又有敌人时切副武器（TryReload → TrySwitchToLauncherOrChangeWeapon），要忘掉敌人或 30 秒没见着才自己切回来（Selector.ManualUpdate），太慢，所以由这里切；
+    /// 主武器到手上以后由 EscortFollow.TopUp 补弹
     public static bool BackToMain(BotOwner bot)
     {
         if (bot == null || !guns.TryGetValue(bot.Pointer, out var g) || g.MainGaveUp || !Quiet(g)) return false;
@@ -202,7 +202,7 @@ static class EscortCombat
         if (!sel.ChangeToMain()) return false;
         g.MainAt = Time.time;
         g.MainTries++;
-        Plugin.L.LogInfo($"VisitAPI: AI teammate {g.Name}: all quiet; back to her main weapon (native refills her magazines from her own ammo first).");
+        Plugin.L.LogInfo($"VisitAPI: AI teammate {g.Name}: all quiet; back to her main weapon.");
         return true;
     }
 
@@ -340,13 +340,20 @@ static class EscortCombat
         if (aim.IsReady) Trigger(g, aim.RealTargetPoint);
     }
 
-    /// 没子弹了换弹（0.5 秒试一次；原生没弹匣了自己切副武器）。
+    /// 没子弹了换弹（0.5 秒试一次；这一下换不成、又有敌人时原生自己切副武器）。
     static void Reload(Gun g)
     {
         var r = g.Weapons.Reload;
-        if (Time.time < g.NextReload || r == null || r.Reloading) return;
+        if (Time.time < g.NextReload || r == null || Reloading(r)) return;
         g.NextReload = Time.time + ReloadEvery;
         r.TryReload();
+    }
+
+    /// 正在换弹；卡住太久（换弹匣 16 秒、一发发压 40 秒）就用原生那条保险解开。⚠️ 原生在 TryReload 里查它，我们一看在换弹就不叫 TryReload，所以得自己查
+    internal static bool Reloading(BotReload r)
+    {
+        if (r.Reloading) r.CheckReloadLongTime();
+        return r.Reloading;
     }
 
     /// 边打边喊（同原生瞄准节点 FindPointToShoot：5～8 秒一句 OnFight，原生 BotTalk 自己排重）。⚠️ 摘了大脑这句没人喊，所以这里补。
@@ -378,7 +385,7 @@ static class EscortCombat
     static bool FriendInLine(Gun g, Player hit)
     {
         if (hit == null || hit.Pointer == g.Shooter) return false;
-        if (hit.IsYourPlayer || EscortRaid.IsEscortPlayer(hit.Pointer)) return true;
+        if (hit.IsYourPlayer || Room.Crowded && !hit.IsAI || EscortRaid.IsEscortPlayer(hit.Pointer)) return true;
         return !g.Bot.BotsGroup.IsEnemy(hit);
     }
 
@@ -569,7 +576,7 @@ static class EscortCombat
                 if (g.Target != null) g.Shots++;
                 return;
             }
-            if (!p.IsYourPlayer) { MarkHostile(p); return; }
+            if (Room.Crowded ? p.Pointer != EscortRaid.Owner?.Pointer : !p.IsYourPlayer) { MarkHostile(p); return; }
             if (Time.time < nextShotCheck) return;
             nextShotCheck = Time.time + ShotCheckEvery;
             Share(shotPosition, shotDirection, "shot at");
@@ -586,7 +593,7 @@ static class EscortCombat
         try { goal = shooter.AIData?.BotOwner?.Memory?.GoalEnemy?.ProfileId; }
         catch { return; }
         if (goal == null) return;
-        var me = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance?.MainPlayer : null;
+        var me = EscortRaid.Owner;
         foreach (var g in guns.Values)
         {
             if (!g.Guiding || g.Hostile == null || !Alive(g.Bot)) continue;
@@ -651,7 +658,7 @@ static class EscortCombat
         var bestAng = float.MaxValue;
         foreach (var p in alive)
         {
-            if (p == null || p.IsYourPlayer || EscortRaid.IsEscortPlayer(p.Pointer)) continue;
+            if (p == null || p.IsYourPlayer || Room.Crowded && !p.IsAI || EscortRaid.IsEscortPlayer(p.Pointer)) continue;
             var chest = p.Position + Vector3.up * 1.3f;
             var to = chest - from;
             var d = to.magnitude;

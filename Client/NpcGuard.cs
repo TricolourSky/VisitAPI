@@ -10,7 +10,7 @@ using Il2CppInterop.Runtime.InteropTypes;
 namespace VisitAPI.Client;
 
 /// 战局 NPC 的敌我：条件满足时指定的兵那一组对玩家中立（原生敌我按组算，只能整组中立，这一局都算）；玩家打了这一组的人就不再中立、原生规则照常判（不算被惹的见 Spared）。
-/// 做法照 EscortGuard：给每条「对真人」的敌我规则挂前缀，中立的组直接给 Neutral（每条都挂，所以不管顺序）；刚刷出来 RaidNpcs 还没扫到时，按组的第一只当场认一次（FirstLook）。
+/// 做法照 EscortGuard：给「对真人」的第一条敌我规则挂前缀，中立的组直接给 Neutral，后面的规则就不再问；刚刷出来 RaidNpcs 还没扫到时，按组的第一只当场认一次（FirstLook）。
 /// ⚠️ 被惹不能指望原生：前缀把原生「挨打就翻脸」也盖住了，所以自己订受伤事件（add_ApplyDamageEvent），打他的是真人就记被惹、让那一组当场重算。
 static class NpcGuard
 {
@@ -24,15 +24,9 @@ static class NpcGuard
 
     public static void Apply(Harmony harmony)
     {
-        var prefix = new HarmonyMethod(typeof(NpcGuard), nameof(RulePrefix));
-        var n = 0;
-        foreach (var m in EscortGuard.RuleMethods(typeof(IHostilityRulePlayer), typeof(PlayerHostilityData)))
-        {
-            try { harmony.Patch(m, prefix: prefix); n++; }
-            catch (Exception e) { Plugin.L.LogWarning($"VisitAPI: raid NPCs: could not patch hostility rule {m.DeclaringType?.Name}: {e.GetBaseException().Message}"); }
-        }
-        if (n == 0) Plugin.L.LogError("VisitAPI: raid NPCs: no player hostility rule could be patched; designated NPCs will stay hostile.");
-        else Plugin.L.LogInfo($"VisitAPI: raid NPCs: {n} player hostility rule(s) patched.");
+        if (EscortGuard.PatchFirstRule(harmony, typeof(PlayerHostilityData), new HarmonyMethod(typeof(NpcGuard), nameof(RulePrefix))))
+            Plugin.L.LogInfo("VisitAPI: raid NPCs: the game's first player hostility rule is hooked.");
+        else Plugin.L.LogError("VisitAPI: raid NPCs: the player hostility rule could not be patched; designated NPCs will stay hostile.");
     }
 
     public static void Clear()
@@ -52,7 +46,7 @@ static class NpcGuard
     // ───────────────────────── 中立 ─────────────────────────
 
     /// 「对真人」的规则：中立的组 + 活着的真人 → 中立，原规则不跑。
-    /// ⚠️ 这个前缀每秒被叫一百多次，先看组（一次查表），是中立的组才去读玩家
+    /// ⚠️ 这个前缀每帧每组都会被叫，先看组（一次查表），是中立的组才去读玩家
     static bool RulePrefix(BotGroupInnerHostilityData __0, PlayerHostilityData __1, ref BotHostilityStatus __result)
     {
         if (neutral.Count == 0 && !RaidNpcs.AnyOpen) return true;
@@ -108,7 +102,11 @@ static class NpcGuard
 
     static void Recalculate(BotsGroup g)
     {
-        try { g?.BotGroupHostility?.UpdateHostilityStatusForAllPlayers(); }
+        try
+        {
+            g?.BotGroupHostility?.UpdateHostilityStatusForAllPlayers();
+            EscortGuard.CheckOrder(g);
+        }
         catch (Exception e) { Warn("recalc", "could not re-evaluate a raid NPC group's hostility: " + e.GetBaseException().Message); }
     }
 

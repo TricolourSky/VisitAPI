@@ -18,6 +18,8 @@ namespace VisitAPI.Client;
 public static class RaidTriggers
 {
     static readonly List<GameObject> Live = new();
+    /// 这一局真放进世界的区域（动态地图照它标点，见 DynamicMapsLink）
+    internal static readonly List<Zone> Placed = new();
 
     /// 进图时被任务门挡下的区域。不能丢：门会在局内打开（前一个任务刚完成、下一个任务才下发），丢了这一局就再也不出现。
     /// 时段门不进这里：进图判一次，不在时段的这一局不放（PlaceAtSpawn）。
@@ -72,6 +74,7 @@ public static class RaidTriggers
     public static void Spawn(GameWorld world)
     {
         Clear();
+        if (Room.Headless) return;   // 专用主机没有玩家：区域在各人自己的电脑上放
         var location = world?.LocationId;
         if (string.IsNullOrEmpty(location)) return;
 
@@ -294,6 +297,20 @@ public static class RaidTriggers
         }
     }
 
+    /// 照区域的位置、朝向、大小摆一个只当量尺的盒子（碰撞关着、什么都不挂；谁摆谁拆）。联机时房主替队友的计时区摆
+    internal static GameObject Measure(Zone z)
+    {
+        var go = new GameObject();
+        go.hideFlags = HideFlags.HideAndDontSave;
+        go.transform.position = new Vector3(z.X, z.Y, z.Z);
+        go.transform.rotation = RotationOf(z);
+        var box = go.AddComponent<BoxCollider>();
+        box.isTrigger = true;
+        box.enabled = false;
+        box.size = new Vector3(z.SizeX > 0 ? z.SizeX : 1f, z.SizeY > 0 ? z.SizeY : 1f, z.SizeZ > 0 ? z.SizeZ : 1f);
+        return go;
+    }
+
     /// 普通任务盒子（走 MakeQuestTrigger 的那种：不是对话点 / 任务动作 / 计时区 / 放置区）
     static bool IsPlainBox(Zone z) =>
         !z.IsDialogPoint && !z.HasQuestAction && !z.IsStay && !string.Equals(z.Type, "placeitem", StringComparison.OrdinalIgnoreCase);
@@ -337,6 +354,7 @@ public static class RaidTriggers
 
             go.SetActive(true);
             Live.Add(go);
+            Placed.Add(z);
             ZoneVoice.Placed(z, go);   // 带字幕的区域登记走进播 /「使用」点（没有 subtitles 的直接返回）
             if (Plugin.Verbose.Value) Plugin.L.LogInfo("VisitAPI: placed " + z);
             return go;
@@ -704,7 +722,7 @@ public static class RaidTriggers
 
     /// 按 F 要开的是我们的对话点（按指针认），而它门关着 / 只触发一次用过了 → true，不开对话（TriggerQuest 的 PressPatch 截住）。
     /// 收回去的小方块还在原处（PutBack），直接瞄着它也按得到 F；出不出提示照旧，只拦开对话这一下
-    internal static bool DialogWithheld(RaidDialogEntryPoint ep)
+    internal static bool DialogWithheld(RaidDialogEntryPoint ep, bool quiet = false)
     {
         if (ep == null) return false;
         foreach (var p in DialogPoints)
@@ -713,7 +731,7 @@ public static class RaidTriggers
             GameWorld world = null;
             try { world = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null; } catch { }
             if (!Closed(p, world)) return false;
-            Plugin.L.LogInfo($"VisitAPI: dialog point {p.Zone.Id}: F pressed but its quest gate is closed or it was used once, dialogue not opened.");
+            if (!quiet) Plugin.L.LogInfo($"VisitAPI: dialog point {p.Zone.Id}: F pressed but its quest gate is closed or it was used once, dialogue not opened.");
             return true;
         }
         return false;
@@ -898,6 +916,7 @@ public static class RaidTriggers
     static bool QuestGateMet(Zone z, GameWorld world, bool logWhy)
     {
         if (!z.HasQuestGate) return true;
+        if (Room.Headless) return false;   // ⚠️ 专用主机没有自己的任务，不能当成「读不到就放行」：谁的门开着只听队友报来的
         try
         {
             var quests = world?.MainPlayer?.Profile?.QuestsData;
@@ -1070,6 +1089,7 @@ public static class RaidTriggers
     {
         foreach (var go in Live) if (go != null) UnityEngine.Object.Destroy(go);
         Live.Clear();
+        Placed.Clear();
         Pending.Clear();
         Deferred.Clear();
         Timed.Clear();

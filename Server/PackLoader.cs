@@ -29,6 +29,7 @@ public class PackLoader(
     ImageRoutes images,
     LootLoader loot,
     StoryState story,
+    StuckTasks stuck,
     NativeStoryFixes nativeFixes,
     StoryQuestMail mail,
     QuestTraderLock traderLock,
@@ -163,6 +164,8 @@ public class PackLoader(
                 .Concat(TriggerQuestRouter.QuestVariables(packs, log).Select(v => new MongoId(v)))
                 .Concat(rewards.VariableIds),
             quests.EitherOrs));
+        // 只记名单；已有存档里卡住的要等 PackLoadDone 再交（QuestFailPatcher 还没补失败条件）
+        Step("卡住的章节任务的名单", "lists for stuck chapter quests", () => stuck.Init(quests.Injected, quests.Files.Where(f => f.Chapter != null).Select(f => f.Chapter!.Value)));
         await StepAsync("开服补剧情状态", "fill in story state at startup", story.ReconcileAllSaved);
         // 之前就选过的好感选项（或撤离补丁没赶上的）开服补算
         await StepAsync("开服补算对话好感", "catch up dialogue standing at startup", standing.ReconcileAllSaved);
@@ -171,13 +174,16 @@ public class PackLoader(
     }
 }
 
-/// VisitAPI 开服的最后一步（排在别的开服步骤后面：PackLoader 等是 PostLoad，QuestFailPatcher 是 PostLoad + 1）：
-/// 控制台只打这一行「剧情注入成功」（几个内容包、叫什么），开服过程别的只记报错（Warning / Error）。
+/// VisitAPI 开服的最后一步（排在别的开服步骤后面：PackLoader 等是 PostLoad，QuestFailPatcher 是 PostLoad + 1）：已有存档里卡住的章节任务交掉（StuckTasks），再打一行「剧情注入成功」。
+/// 控制台只打这一行（几个内容包、叫什么），开服过程别的只记报错（Warning / Error）。
 [Injectable(typePriority: OnLoadOrder.PostLoad + 2)]
 public class PackLoadDone(ISptLogger<PackLoader> log) : IOnLoad
 {
-    public Task OnLoadAsync(CancellationToken cancellationToken)
+    public async Task OnLoadAsync(CancellationToken cancellationToken)
     {
+        try { if (StuckTasks.Current is { } stuck) await stuck.HandInAllSaved(cancellationToken); }
+        catch (Exception e) { log.Error($"[VisitAPI] 开服补交卡住的任务出错，跳过、接着往下 / Handing in stuck quests at startup failed; skipped, carrying on: {e}"); }
+
         try
         {
             var packs = ContentPacks.All(log);
@@ -186,6 +192,5 @@ public class PackLoadDone(ISptLogger<PackLoader> log) : IOnLoad
                 + $" / Story loaded: {packs.Count} content pack{(packs.Count == 1 ? "" : "s")} ({string.Join(", ", packs.Select(p => p.Name))})");
         }
         catch (Exception e) { log.Error($"[VisitAPI] 开服收尾出错 / Finishing startup failed: {e.Message}"); }
-        return Task.CompletedTask;
     }
 }

@@ -15,7 +15,8 @@ namespace VisitAPI.Client;
 /// 事件 / 对话 / 门一开触发的由 StayZones / TalkSpawns / GateSpawns 点名（Fire）。一条 = 地图 + 圆心 / 半径（可加 minX / maxX / minZ / maxZ 硬边界）+ 兵种 + 数量 + 任务门 + 可选时段（战局内时钟，跨零点照写，如 21→6）。
 /// 做法照原生 BotSpawner.DebugSpawnAnyway：GetProfileDataParams → BotCreationData.Create → AddPosition → ActivateBotFromPool。
 /// ⚠️ 一次只能激活一只（按 AddPosition 的队列逐个取位置，只调一次只出一只）。
-static class StorySpawns
+/// 联机（Room）：只有房主刷；一条的门 = 房间里谁的开着都算（Whose），给谁刷就在谁身边、冲着谁、跟着谁。
+static partial class StorySpawns
 {
     internal sealed class Entry
     {
@@ -28,6 +29,8 @@ static class StorySpawns
         public float? MinX, MaxX, MinZ, MaxZ;
         public float? HourFrom, HourTo;
         public string Id;
+        /// 联机时两边认这一条用的名字：id，没写 id 的用它在表里的序号（Parse 填）
+        public string Key;
         public bool OnEvent, Attack;
         public float DistMin = 25f, DistMax = 70f;
         /// `on: "talk"`：执行到这句台词就刷（服务端把 `talk: { script, node }` 换成节点第一句的 id，见 TalkSpawns）。任务门在执行到那句时判，生成档案时不判
@@ -98,6 +101,8 @@ static class StorySpawns
         /// 事件中心 / 触发事件的玩家 / 计时区（只有事件刷兵有）
         public Vector3 Near;
         public Player Target;
+        /// 这一条给谁刷（刷在谁身边、同伴跟着谁）：单人就是玩家，联机可能是队友
+        public Player Who;
         public GameObject Area;
         public BotZone Zone;
         public int Core;
@@ -134,7 +139,7 @@ static class StorySpawns
     /// 同伴先造：别的条目最多等同伴这么久（秒；同伴卡住了别的也照样造）
     const float CompanionFirstMax = 120f;
 
-    /// 等原生刷兵系统就绪最多多久（秒）
+    /// 开打以后等原生刷兵系统就绪最多多久（秒）
     const float ReadyTimeout = 90f;
     /// 兵的档案生成最多等多久（秒）。⚠️ 不能设小（比如 60 秒）：一份 BOSS 档案就 1 MB 多，开局时原生还在给各波次预加载兵，
     /// 我们的请求排在后面，加上解析，要一分多钟。
@@ -153,6 +158,12 @@ static class StorySpawns
     static readonly Dictionary<string, string> entryOf = new(StringComparer.Ordinal);
     /// 写了 `creditPlayer` 的条目刷出来的档案 id（被谁打死都算玩家的）
     static readonly HashSet<string> creditPlayer = new(StringComparer.Ordinal);
+    /// 本机玩家这一局做到过的条目（门开过）：同伴打死的、变量、剧情里的击杀算不算他的看这个（Mine）
+    static readonly HashSet<Entry> mine = new();
+    /// 这一局真刷过的条目（联机：同一条、同一个角色不刷第二份）；有人要、但这一局定了不刷的（不在时段 / 同一个角色已经来了）
+    static readonly HashSet<Entry> used = new(), refused = new();
+    /// 客机：进图时门就开着的条目（第一次报门时记下，之后不变；null = 还没报过）
+    static HashSet<Entry> atStart;
 
     /// 这个档案是写了 `creditPlayer` 的条目刷出来的（RaidCompanion.KillPatch 据此把凶手换成玩家）
     internal static bool CreditsPlayer(string profileId) => profileId != null && creditPlayer.Contains(profileId);
@@ -162,6 +173,9 @@ static class StorySpawns
     /// 这个档案是哪条剧情刷兵刷出来的（条目没写 id、不是剧情刷兵的给 null）
     internal static string EntryOf(string profileId) =>
         profileId != null && entryOf.TryGetValue(profileId, out var id) ? id : null;
+
+    /// 刷出这个人的那一条，门上写的是哪条任务（不是剧情刷兵刷的 / 没写任务的给 null）
+    internal static string QuestOf(string profileId, GameWorld world) => EntryOf(profileId) is { } id ? Find(world, id)?.Quest : null;
 
     /// 启动时在后台先取一次，省得第一次进战局时卡在等网络
     public static void Prefetch() => Task.Run(() =>
@@ -173,7 +187,7 @@ static class StorySpawns
     /// 全部刷兵条目；还没取到时是空的（取法见 ServerTable）
     static List<Entry> All() => table.Get();
 
-    /// 进战局：这张图上开局就刷的条目排进队列，之后由 Tick 一步步推。
+    /// 进战局：这张图上开局就刷的条目排进队列，之后由 Tick 一步步推。进别人房间的不刷（兵归房主）
     public static void Begin(GameWorld world)
     {
         jobs.Clear();
@@ -181,8 +195,9 @@ static class StorySpawns
         entryOf.Clear();
         creditPlayer.Clear();
         finishedAt.Clear();
+        ForgetRoom();
         var location = world?.LocationId;
-        if (string.IsNullOrEmpty(location)) return;
+        if (string.IsNullOrEmpty(location) || Room.Joined) return;
         List<Entry> all;
         try { all = All(); }
         catch (Exception e) { Plugin.L.LogWarning("VisitAPI: story spawns unavailable: " + e.GetBaseException().Message); return; }
@@ -194,6 +209,7 @@ static class StorySpawns
     /// 先把这条事件刷兵的档案生成好，点名时直接放兵（档案大，等到点才生成会晚到）。每局每条只先生成一次。计时区一开始计时（StayZones）就调
     public static void Warm(GameWorld world, string id)
     {
+        if (Room.Joined) return;
         var e = Find(world, id);
         if (e == null || !warmed.Add(e)) return;
         jobs.Add(NewJob(e, false));
@@ -201,9 +217,10 @@ static class StorySpawns
     }
 
     /// 点名刷一条（StayZones / GateSpawns / TalkSpawns 调）。先生成好的那份接着用（还没生成完就等它），没有就从头来。
-    /// near = 事件中心，target = 触发事件的玩家，area = 计时区（可 null）。
-    public static void Fire(GameWorld world, string id, Vector3 near, Player target, GameObject area)
+    /// near = 事件中心，target = 触发事件的玩家，area = 计时区（可 null），who = 这一条给谁（同伴跟着谁；不写就是 target）。
+    public static void Fire(GameWorld world, string id, Vector3 near, Player target, GameObject area, Player who = null)
     {
+        if (Room.Joined) return;
         var e = Find(world, id);
         if (e == null) { Plugin.L.LogWarning($"VisitAPI: no spawn entry '{id}' for {world?.LocationId}; the event spawns nothing."); return; }
         var j = jobs.Find(x => x.E == e && !x.Armed);
@@ -211,6 +228,7 @@ static class StorySpawns
         if (!ahead) jobs.Add(j = NewJob(e, false));
         j.Near = near;
         j.Target = target;
+        j.Who = who ?? target;
         j.Area = area;
         j.Armed = true;
         Plugin.L.LogInfo($"VisitAPI: event spawn {e} called" + (ahead ? $" (built ahead, now {j.Stage})." : "."));
@@ -238,8 +256,17 @@ static class StorySpawns
         entryOf.Clear();
         creditPlayer.Clear();
         finishedAt.Clear();
+        ForgetRoom();
         StoryRush.Clear();
         StoryWalk.Clear();
+    }
+
+    static void ForgetRoom()
+    {
+        mine.Clear();
+        used.Clear();
+        refused.Clear();
+        atStart = null;
     }
 
     static bool SameMap(Entry e, string location) => string.Equals(e.Map, location, StringComparison.OrdinalIgnoreCase);
@@ -290,6 +317,8 @@ static class StorySpawns
         var spawner = ReadySpawner();
         if (spawner == null)
         {
+            // ⚠️ 没开打不算时间：FIKA 房主会停在「启动战局」等人，等多久都有可能
+            if (!Room.Started()) { j.Deadline = Time.unscaledTime + ReadyTimeout; return; }
             if (Time.unscaledTime <= j.Deadline) return;
             Plugin.L.LogWarning($"VisitAPI: bot system not ready after {ReadyTimeout:0} s; story spawn {j.E} skipped.");
             j.Stage = Stage.Done;
@@ -299,10 +328,9 @@ static class StorySpawns
         // ⚠️ 同伴一次只领一张票、生成完再领下一张：服务端一个会话只记一张票，两张前后脚会被后一张盖掉，先到的生成拿走票，另一个就不是同伴了
         if (RaidCompanion.Dressed(j.E) && jobs.Exists(x => x != j && RaidCompanion.Dressed(x.E) && x.Stage is Stage.Ticket or Stage.Building)) return;
         if (j.E.As == null && !(j.E.OnEvent && j.Armed) && CompanionFirst(j, world)) return;   // 同伴先造（点名要马上刷的事件条目不让）
+        if (AwaitRoom(j.E, world)) return;   // 联机：队友还没报到齐
         j.Stage = Stage.Done;   // 下面任何一步不成就整条放弃；失败的条目由调用方（GateSpawns）决定是否重刷
-        // 对话触发 / 门一开就刷的条目进图就先生成好，任务门分别由 TalkSpawns / GateSpawns 到时再判
-        if (j.E.TalkLine == null && !j.E.OnOpen && !QuestOk(j.E, world, out var why)) { Plugin.L.LogInfo($"VisitAPI: story spawn {j.E} not used: {why}."); return; }
-        if (!HoursOk(j.E, world)) { Plugin.L.LogInfo($"VisitAPI: story spawn {j.E} not used: outside its hours {j.E.HourFrom}-{j.E.HourTo}."); return; }
+        if (!Admit(j.E, ref j.Who, world, out var why)) { Plugin.L.LogInfo($"VisitAPI: story spawn {j.E} not used: {why}."); return; }
         j.Spawner = spawner;
         // 不是同伴、或者是模组登记的自定义兵种（不领票）：直接生成
         if (!RaidCompanion.Dressed(j.E)) { Prepare(j); return; }
@@ -318,9 +346,10 @@ static class StorySpawns
         j.Stage = Stage.Ticket;
     }
 
-    /// 这一条这一局真要生成档案（和 StepWaiting 的两道门一致：对话 / 门一开就刷的不判任务门；再判时段）
+
+    /// 这一条这一局真要生成档案（和 Admit 的两道门一致：对话 / 门一开就刷的不判任务门；再判时段）
     static bool WillBuild(Entry e, GameWorld world) =>
-        (e.TalkLine != null || e.OnOpen || QuestOk(e, world, out _)) && HoursOk(e, world);
+        (e.TalkLine != null || e.OnOpen || Whose(e, world, out _, !e.OnEvent) != null) && HoursOk(e, world);
 
     /// 同伴先造：这一局还有同伴在等 / 领票 / 生成，这一条又真要生成，就先不造（同时造档案 / 加载模型会互相抢，同伴会慢很多）；
     /// 从开始让的那一刻起最多让 CompanionFirstMax 秒。门不开的照旧马上「not used」。返回 true = 先等
@@ -328,7 +357,7 @@ static class StorySpawns
     {
         var c = jobs.Find(x => x != j && x.E.As != null && x.Stage is Stage.Waiting or Stage.Ticket or Stage.Building);
         if (c == null) return StopHolding(j, "no companion is being built any more");
-        j.Will ??= WillBuild(j.E, world);
+        if (j.Will != true) j.Will = WillBuild(j.E, world);   // 联机时队友晚一点才报来，说了「不造」的下一拍要再问
         if (j.Will != true) return false;
         if (j.HeldSince <= 0f)
         {
@@ -396,24 +425,30 @@ static class StorySpawns
         return new GetProfileDataParams(EPlayerSide.Savage, role, dif, 0f, spawnParams, true).Cast<IGetProfileData>();
     }
 
-    /// `remaining`：人数上限 − 那个击杀目标现在的进度（玩家档案的任务计数器 Profile.TaskConditionCounters，按目标 id 查；本局打掉的原生当场加上），
-    /// 至少 1 只、不超过本来要刷的数。读不到 / 还没有计数器 = 照本来的数
+    /// `remaining`：只刷还差的那几只（LeftOf），至少 1 只、不超过本来要刷的数。联机时按这一局还用得着这一条的人里还差得最多的算
     static int RemainingCount(Entry e, int count)
+    {
+        var need = !Room.Crowded || !Room.Headless && Could(e, Singleton<GameWorld>.Instance) ? LeftOf(e) : 0;
+        if (Room.Crowded) need = Math.Max(need, Room.MostLeft(e.Key));
+        var left = Math.Clamp(need, 1, count);
+        if (left < count) Plugin.L.LogInfo($"VisitAPI: story spawn {e}: {e.Max - need} of objective {e.Remaining} already done, spawning {left} instead of {count}.");
+        return left;
+    }
+
+    /// 本机玩家的 `remaining` 目标还差几只：人数上限 − 现在的进度（档案的任务计数器 Profile.TaskConditionCounters，按目标 id 查；本局打掉的原生当场加上）。
+    /// 读不到 / 还没有计数器 = 一只都没打
+    static int LeftOf(Entry e)
     {
         try
         {
             var counters = MainPlayer()?.Profile?.TaskConditionCounters;
             MongoID id = e.Remaining;
-            if (counters == null || !counters.ContainsKey(id)) return count;
-            var done = counters[id].Value;
-            var left = Math.Clamp(e.Max - done, 1, count);
-            if (left < count) Plugin.L.LogInfo($"VisitAPI: story spawn {e}: {done} of objective {e.Remaining} already done, spawning {left} instead of {count}.");
-            return left;
+            return counters == null || !counters.ContainsKey(id) ? e.Max : Math.Max(0, e.Max - counters[id].Value);
         }
         catch (Exception ex)
         {
-            Plugin.L.LogWarning($"VisitAPI: story spawn {e}: could not read the progress of objective {e.Remaining}, spawning {count}: {ex.GetBaseException().Message}");
-            return count;
+            WarnOnce("spawn-remaining-" + e.Key, $"story spawn {e}: could not read the progress of objective {e.Remaining}, taking it as not started: {ex.GetBaseException().Message}");
+            return e.Max;
         }
     }
 
@@ -585,7 +620,9 @@ static class StorySpawns
     {
         if (Time.unscaledTime < j.NextTry) return;
         j.NextTry = Time.unscaledTime + 0.5f;
-        var me = MainPlayer();
+        // 联机：要刷给的那个人倒下 / 撤离了，换下一个也到了这一步的
+        if (Room.Crowded && !Room.Here(j.Who)) j.Who = Whose(j.E, Singleton<GameWorld>.Instance, out _, !j.E.OnEvent) ?? j.Who;
+        var me = j.Who ?? MainPlayer();
         if (!Landed(me)) return;
         var points = AroundPlayer(j.E, me.Position, j.Data.Count);
         if (points.Count == 0)
@@ -658,7 +695,7 @@ static class StorySpawns
         j.Stage = Stage.Done;
         if (!j.E.HasAt)
         {
-            var me = j.Target ?? MainPlayer();
+            var me = j.Target ?? j.Who ?? MainPlayer();
             var near = j.Target != null ? j.Near : me != null ? me.Position : j.Near;
             var picked = j.E.Zones.Count > 0 ? InZones(j.Spawner, j.E, near, me) : Outside(j.Spawner, near, j.E.DistMin, j.E.DistMax, me);
             // 写的区域名这张图上一个都对不上（换版本改了名之类）就照「从外面突入」挑，别让整条刷不出来、任务卡死
@@ -717,11 +754,12 @@ static class StorySpawns
             var e = j.E;
             var batch = j.Rush;
             var walk = j.Walk;
+            var who = j.Who;
             j.Activated = DelegateSupport.ConvertDelegate<Il2CppSystem.Action<BotOwner>>(new Action<BotOwner>(b =>
             {
                 if (e.Perch != null) StoryPerch.Arrived(e, b);
-                else if (e.Lead != null) RaidCompanion.Lead(e, b);
-                else if (e.As != null) RaidCompanion.Arrived(e, b);
+                else if (e.Lead != null) RaidCompanion.Lead(e, b, who);
+                else if (e.As != null) RaidCompanion.Arrived(e, b, who);
                 else if (walk != null) StoryWalk.Add(walk, b);
                 else StoryRush.Add(batch, b);
             }));
@@ -788,7 +826,7 @@ static class StorySpawns
         {
             var location = world?.LocationId;
             foreach (var e in All())
-                if (!e.OnEvent && e.Perch == null && string.Equals(e.As, name, StringComparison.Ordinal) && SameMap(e, location) && QuestOk(e, world, out _)) return true;
+                if (!e.OnEvent && e.Perch == null && string.Equals(e.As, name, StringComparison.Ordinal) && SameMap(e, location) && Whose(e, world, out _, true) != null) return true;
         }
         catch (Exception ex) { Plugin.L.LogWarning("VisitAPI: story spawns unavailable: " + ex.GetBaseException().Message); }
         return false;
@@ -967,6 +1005,22 @@ static class StorySpawns
     internal static bool Hidden(Vector3 eye, Vector3 p) =>
         Physics.Linecast(eye, p + Vector3.up * 1.4f, LayersMaskController.HighPolyWithTerrainMask);
 
+    /// 联机时别的真人离刷兵点这么远（米）就不管他看不看得见
+    const float MateSight = 150f;
+
+    /// 从 eye（要刷给的那个人）看不见点 p；联机时房间里别的真人 150 米内也都看不见
+    static bool Unseen(Vector3 eye, Vector3 p)
+    {
+        if (!Hidden(eye, p)) return false;
+        if (!Room.Crowded) return true;
+        foreach (var o in Room.People(Singleton<GameWorld>.Instance))
+        {
+            var at = o.Position + Vector3.up * 1.5f;
+            if ((p - at).sqrMagnitude < MateSight * MateSight && !Hidden(at, p)) return false;
+        }
+        return true;
+    }
+
     /// 从玩家眼睛看不见点 p（包里的坐标是相机高度，先贴到地面）
     static bool HiddenFrom(Player target, Vector3 p)
     {
@@ -974,7 +1028,7 @@ static class StorySpawns
         try
         {
             if (NavMesh.SamplePosition(p, out var floor, 3f, NavMesh.AllAreas)) p = floor.position;
-            return Hidden(target.Position + Vector3.up * 1.5f, p);
+            return Unseen(target.Position + Vector3.up * 1.5f, p);
         }
         catch { return true; }
     }
@@ -989,7 +1043,7 @@ static class StorySpawns
         var bestD = float.MaxValue;
         foreach (var (_, p, _) in SpawnPoints(spawner))
         {
-            if (!InRing(p) || !Hidden(eye, p)) continue;
+            if (!InRing(p) || !Unseen(eye, p)) continue;
             var d = (p - near).sqrMagnitude;
             if (d < bestD) { bestD = d; best = p; }
         }
@@ -998,7 +1052,7 @@ static class StorySpawns
         {
             var c = UnityEngine.Random.insideUnitCircle.normalized * UnityEngine.Random.Range(min, max);
             if (!NavMesh.SamplePosition(near + new Vector3(c.x, 0f, c.y), out var hit, 6f, TrailNav.NativeMask)) continue;   // 不取在现场补的地图上
-            if (InRing(hit.position) && Hidden(eye, hit.position)) return hit.position;
+            if (InRing(hit.position) && Unseen(eye, hit.position)) return hit.position;
         }
         return null;
     }
@@ -1016,7 +1070,7 @@ static class StorySpawns
             if (z?.NameZone == null || !e.Zones.Exists(n => string.Equals(n, z.NameZone, StringComparison.OrdinalIgnoreCase))) continue;
             var d = new Vector3(p.x - near.x, 0f, p.z - near.z).magnitude;
             if (d > farD) { farD = d; farthest = p; }
-            if (d >= e.DistMin && Hidden(eye, p)) hidden.Add(p);
+            if (d >= e.DistMin && Unseen(eye, p)) hidden.Add(p);
         }
         if (hidden.Count > 0) return hidden[UnityEngine.Random.Range(0, hidden.Count)];
         if (farthest != null) Plugin.L.LogInfo($"VisitAPI: story spawn {e}: every spawn point in {string.Join(", ", e.Zones)} is in the player's sight or too close; using the farthest ({farD:0} m).");
@@ -1070,7 +1124,13 @@ static class StorySpawns
             if (root.ValueKind != JsonValueKind.Array) return list;
             foreach (var el in root.EnumerateArray())
             {
-                try { var e = Read(el); if (e != null) list.Add(e); }
+                try
+                {
+                    var e = Read(el);
+                    if (e == null) continue;
+                    e.Key = e.Id ?? "#" + list.Count;
+                    list.Add(e);
+                }
                 catch (Exception ex) { Plugin.L.LogWarning($"VisitAPI: story spawn {ZoneSource.IdOf(el)} could not be read, skipped: {ex.GetBaseException().Message}"); }
             }
         }

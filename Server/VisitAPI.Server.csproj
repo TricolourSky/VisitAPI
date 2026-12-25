@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>VisitAPI-Server</AssemblyName>
     <RootNamespace>VisitAPI.Server</RootNamespace>
-    <Version>1.4.0</Version>
+    <Version>1.4.1</Version>
     <EnableDynamicLoading>true</EnableDynamicLoading>
 
     <SptDir Condition="'$(SptDir)' == ''">D:\SPT\SPT_Runtime</SptDir>

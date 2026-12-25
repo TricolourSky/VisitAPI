@@ -14,6 +14,7 @@ namespace VisitAPI.Client;
 /// 战局同伴的客户端这一半：同伴用剧情刷兵（`spawns\*.json` 里写 `as` 的条目）刷出来，借原版兵种的生成档案前领票（服务端按包里 `companions\<名字>.json` 换名字 / 外观 / 血量 / 武器预设）。
 /// 档案好了登记成 AI 队友那一套的自己人（EscortRaid.Enlist），到了之后对话框关了再交给 EscortRaid.Join / EscortFollow 跟着玩家走（Tick 由 RaidWatcher 推）；
 /// 同伴打死的、条目 `creditKills` 里写的兵种，击杀换成玩家的（KillPatch）。
+/// 联机：同伴跟着「给谁刷」的那个人（who，可能是队友）；她打死的，房间里正在做这一步的人各算一只（房主换凶手，队友那边 CountKill 自己补）。
 static class RaidCompanion
 {
     /// 这一局同伴的档案 id → 它打死了算玩家的兵种
@@ -25,6 +26,8 @@ static class RaidCompanion
     {
         public StorySpawns.Entry E;
         public BotOwner Bot;
+        /// 跟谁（null = 本机玩家）
+        public Player Who;
         public float Since;
         /// 摘下来的大脑（null = 还没摘到：刚激活那一下大脑还没起来）
         public AICoreAgentBase Agent;
@@ -118,7 +121,7 @@ static class RaidCompanion
 
     /// 到了（StorySpawns 的激活回调）。对话框还开着就先站在刷出来的地方，对话关了再交给 AI 队友那一套跟着玩家走（Tick）。
     /// 这期间同伴已经是对玩家友好的自己人（建组时按档案认的），只是「你的敌人就是它的敌人」要等跟上以后才生效。
-    public static void Arrived(StorySpawns.Entry e, BotOwner bot)
+    public static void Arrived(StorySpawns.Entry e, BotOwner bot, Player who)
     {
         try
         {
@@ -126,9 +129,9 @@ static class RaidCompanion
             if (id == null || !credit.ContainsKey(id)) return;
             var at = bot.Position;
             Plugin.L.LogInfo($"VisitAPI: companion {e.As} arrived at ({at.x:0.##}, {at.y:0.##}, {at.z:0.##}), difficulty {bot.Profile?.Info?.Settings?.BotDifficulty}, {Hp(bot.GetPlayer)}.");
-            if (!DialogOpen()) { Follow(e, bot, "right away"); return; }
+            if (!Room.InDialog(who)) { Follow(e, bot, who, "right away"); return; }
             StorySpawns.Hold(bot);
-            var w = new Wait { E = e, Bot = bot, Since = Time.unscaledTime };
+            var w = new Wait { E = e, Bot = bot, Who = who, Since = Time.unscaledTime };
             Freeze(w);
             waiting.Add(w);
             Plugin.L.LogInfo($"VisitAPI: companion {e.As} waits where she spawned until the dialogue closes (own AI {(w.Agent != null ? "paused" : "not up yet")}).");
@@ -138,7 +141,7 @@ static class RaidCompanion
 
     /// 带路的同伴到了（StorySpawns 的激活回调；条目写了 `lead`）：同 AI 队友登记、交给 EscortFollow 并告诉它这一只是带路的
     /// （等 lead.done 的目标打勾、对话关了以后沿路线走在前面，见 EscortLead.cs）。到之前对话就开着也不要紧，EscortFollow 自己等对话关
-    public static void Lead(StorySpawns.Entry e, BotOwner bot)
+    public static void Lead(StorySpawns.Entry e, BotOwner bot, Player who)
     {
         try
         {
@@ -146,7 +149,7 @@ static class RaidCompanion
             if (id == null || !credit.ContainsKey(id)) return;
             var at = bot.Position;
             Plugin.L.LogInfo($"VisitAPI: companion {e.As} (guide) arrived at ({at.x:0.##}, {at.y:0.##}, {at.z:0.##}), {Hp(bot.GetPlayer)}.");
-            EscortRaid.Join(bot);
+            EscortRaid.Join(bot, who);
             if (!EscortFollow.SetLead(bot, e)) Warn("lead " + e.Id, $"companion {e.As}: could not hand her the route; she follows the player instead.");
         }
         catch (Exception ex) { Warn("lead", $"companion {e.As} (guide) arrived but could not be set up: {ex.GetBaseException().Message}"); }
@@ -165,18 +168,17 @@ static class RaidCompanion
     public static void Tick()
     {
         if (waiting.Count == 0) return;
-        var open = DialogOpen();
         var me = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance?.MainPlayer : null;
         for (var i = waiting.Count - 1; i >= 0; i--)
         {
             var w = waiting[i];
             if (w.Bot == null || w.Bot.IsDead) { waiting.RemoveAt(i); continue; }
-            var why = !open ? "the dialogue closed" : Time.unscaledTime - w.Since >= WaitMax ? $"after waiting {WaitMax:0} s"
+            var why = !Room.InDialog(w.Who) ? "the dialogue closed" : Time.unscaledTime - w.Since >= WaitMax ? $"after waiting {WaitMax:0} s"
                 : NpcTalk.SawEnemy(w.Bot, out var seen) ? seen : null;
-            if (why == null) { Stay(w, me); continue; }
+            if (why == null) { Stay(w, w.Who ?? me); continue; }
             waiting.RemoveAt(i);
             Thaw(w);
-            Follow(w.E, w.Bot, why);
+            Follow(w.E, w.Bot, w.Who, why);
         }
     }
 
@@ -227,21 +229,29 @@ static class RaidCompanion
 
     /// 接手一只已经在场的兵当同伴（对话里叫它跟上、对话关了以后 StoryPerch 调）：照 Built 登记，再交给 AI 队友那一套跟到撤离。
     /// 它刷出来时没登记（趴着时对玩家中立、按 F 能聊），所以这里补；敌我由 EscortRaid.Join 当场重算
-    internal static void Adopt(StorySpawns.Entry e, BotOwner bot)
+    internal static void Adopt(StorySpawns.Entry e, BotOwner bot, Player who)
     {
         var id = bot?.Profile?.Id;
         if (id == null) return;
         EscortRaid.Enlist(id);
         credit[id] = new HashSet<string>(e.CreditKills, StringComparer.OrdinalIgnoreCase);
         labels[id] = e.As ?? bot.Profile?.Info?.Nickname ?? "companion";
-        Follow(e, bot, "the player asked her to come along");
+        Follow(e, bot, who, "the player asked her to come along");
     }
 
-    static void Follow(StorySpawns.Entry e, BotOwner bot, string why)
+    /// 同伴跟着的人倒下 / 撤离了：还活着的同伴接下来跟谁（联机；这张图上还在做要她的那一步的人）；没有 = null
+    internal static Player NextOwner(List<BotOwner> escorts, GameWorld world)
+    {
+        foreach (var b in escorts)
+            if (Shared.Alive(b) && labels.TryGetValue(b.Profile?.Id ?? "", out var name) && StorySpawns.NextFor(name, world) is { } p) return p;
+        return null;
+    }
+
+    static void Follow(StorySpawns.Entry e, BotOwner bot, Player who, string why)
     {
         try
         {
-            EscortRaid.Join(bot);
+            EscortRaid.Join(bot, who);
             var roles = credit.TryGetValue(bot.Profile.Id, out var r) ? r : new HashSet<string>();
             Plugin.L.LogInfo($"VisitAPI: companion {e.As} follows the player until extraction ({why})"
                 + (roles.Count > 0 ? $"; her kills of {string.Join(", ", roles)} count as the player's." : "."));
@@ -276,7 +286,7 @@ static class RaidCompanion
         static void Prefix(LocalPlayer __instance, ref IPlayer aggressor, EFT.Ballistics.DamageInfo damageInfo, EBodyPart bodyPart, EDamageType lethalDamageType)
         {
             credited = IntPtr.Zero;
-            if (StorySpawns.AnyCreditPlayer && CreditStory(__instance, ref aggressor, damageInfo)) return;   // 剧情刷兵 creditPlayer
+            if (StorySpawns.AnyCreditPlayer && CreditStory(__instance, ref aggressor, damageInfo, bodyPart)) return;   // 剧情刷兵 creditPlayer
             if (credit.Count == 0) return;
             Died(__instance, aggressor, bodyPart, lethalDamageType);
             if (aggressor == null) return;
@@ -285,8 +295,10 @@ static class RaidCompanion
                 if (!credit.TryGetValue(aggressor.ProfileId ?? "", out var roles) || roles.Count == 0) return;
                 var role = __instance.Profile?.Info?.Settings?.Role.ToString();
                 if (role == null || !roles.Contains(role)) return;
-                var me = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance?.MainPlayer : null;
-                if (me == null || me.HealthController?.IsAlive != true) return;
+                TellKill("companion", __instance, role, aggressor, bodyPart);
+                var world = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
+                var me = world?.MainPlayer;
+                if (!Room.Here(me) || !StorySpawns.Takes(role, true, world)) return;
                 var gun = FillWeapon(damageInfo, aggressor);
                 aggressor = me;
                 credited = __instance.Pointer;
@@ -297,13 +309,16 @@ static class RaidCompanion
 
         /// 死的是剧情刷兵条目写了 `creditPlayer` 的兵，凶手不是玩家（别的 AI、摔死、自己的雷……）→ 换成玩家，任务的击杀目标照样算。
         /// 伤害没带武器就补上玩家手里的（同 FillWeapon）。返回 true = 这一下处理过了
-        static bool CreditStory(LocalPlayer victim, ref IPlayer aggressor, EFT.Ballistics.DamageInfo damageInfo)
+        static bool CreditStory(LocalPlayer victim, ref IPlayer aggressor, EFT.Ballistics.DamageInfo damageInfo, EBodyPart bodyPart)
         {
             try
             {
                 if (!StorySpawns.CreditsPlayer(victim.ProfileId)) return false;
-                var me = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance?.MainPlayer : null;
-                if (me == null || me.HealthController?.IsAlive != true) return true;
+                var role = victim.Profile?.Info?.Settings?.Role.ToString() ?? "";
+                TellKill("story", victim, role, aggressor, bodyPart);
+                var world = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
+                var me = world?.MainPlayer;
+                if (!Room.Here(me) || !StorySpawns.Takes(role, false, world)) return true;
                 if (aggressor != null && aggressor.ProfileId == me.ProfileId) return true;
                 var who = aggressor == null ? "nobody" : aggressor.Profile?.Info?.Nickname ?? "?";
                 var gun = FillWeapon(damageInfo, me);
@@ -337,6 +352,42 @@ static class RaidCompanion
         }
     }
 
+    /// 这个人是同伴，而且这个兵种她打死了算玩家的（StoryKeep 联机时用）
+    internal static bool Credits(IPlayer by, string role) =>
+        role != null && credit.TryGetValue(by?.ProfileId ?? "", out var roles) && roles.Contains(role);
+
+    /// 房主：这一只要算给正在做这一步的队友。how = companion（同伴打死的）/ story（creditPlayer 的兵，谁打死都算）
+    static void TellKill(string how, Player victim, string role, IPlayer by, EBodyPart part) =>
+        Room.Tell("kill", $"{how}\t{victim.ProfileId}\t{role}\t{by?.ProfileId}\t{(int)part}");
+
+    /// 客机：房主说这一只要算（TellKill 那几个字段）。自己也在做这一步就补一次原生的击杀计数（照 FIKA 给队友补击杀的写法，每个目标名各问一遍）；自己打死的原生已经算过了
+    internal static void CountKill(string[] f)
+    {
+        var world = Singleton<GameWorld>.Instance;
+        var me = world?.MainPlayer;
+        if (f.Length < 5 || !Room.Here(me) || f[3] == me.ProfileId || !StorySpawns.Takes(f[2], f[0] == "companion", world)) return;
+        var victim = world.GetEverExistedPlayerByProfileId(f[1]);
+        var gun = GunOf(world.GetEverExistedPlayerByProfileId(f[3])) ?? GunOf(me);
+        if (victim == null || gun == null) { Warn("count", $"a {f[2]} killed for this player's quest could not be counted ({(gun == null ? "no weapon" : "its body is gone")})."); return; }
+        var its = victim.HealthController;
+        var mine = me.HealthController;
+        var distance = Vector3.Distance(me.Position, victim.Position);
+        foreach (var target in Targets(victim, f[2]))
+            me.QuestController.CheckKillConditionCounter(target, f[1], victim.Inventory.EquippedInSlotsTemplateIds, gun, (EBodyPart)int.Parse(f[4]), me.Location, distance, f[2],
+                me.CurrentHour, its.BodyPartEffects, mine.BodyPartEffects, victim.TriggerZones, mine.ActiveBuffsNames(), its.ActiveBuffsNames());
+        Plugin.L.LogInfo($"VisitAPI: {victim.Profile?.Info?.Nickname} ({f[2]}) was killed for this step of the story; counted for this player's quests too.");
+    }
+
+    /// 任务的击杀目标里怎么称呼他（和原生一样：PMC 兵种按阵营，其余都是 Savage）
+    static string[] Targets(Player victim, string role) =>
+        role == "pmcBEAR" || role != "pmcUSEC" && victim.Side == EPlayerSide.Bear ? new[] { "Bear", "AnyPmc", "Enemy", "Any" }
+        : role == "pmcUSEC" || victim.Side == EPlayerSide.Usec ? new[] { "Usec", "AnyPmc", "Enemy", "Any" }
+        : new[] { "Savage", "Bot", "Any" };
+
+    /// 手里拿着的，手里没有就拿主武器槽那把
+    static EFT.InventoryLogic.Item GunOf(Player p) =>
+        p == null ? null : p.HandsController?.Item ?? p.Equipment?.GetSlot(EFT.InventoryLogic.EquipmentSlot.FirstPrimaryWeapon)?.ContainedItem;
+
     /// ⚠️ 原生任务计数碰到「武器」是空的就整条跳过（ConditionalController.CheckHitConditionCounter：weapon == null → 不算）。
     /// 同伴主枪打出的子弹原生不带武器，击杀记到了玩家名下、任务却不打勾。所以伤害的武器为空时补上它手里的枪（手里没有就拿主武器槽那把）；不空的不动
     static string FillWeapon(EFT.Ballistics.DamageInfo d, IPlayer companion)
@@ -344,9 +395,7 @@ static class RaidCompanion
         try
         {
             if (d == null || d.Weapon != null) return "";
-            var pl = Singleton<GameWorld>.Instance?.GetAlivePlayerByProfileID(companion.ProfileId);
-            var item = pl?.HandsController?.Item
-                ?? pl?.Equipment?.GetSlot(EFT.InventoryLogic.EquipmentSlot.FirstPrimaryWeapon)?.ContainedItem;
+            var item = GunOf(Singleton<GameWorld>.Instance?.GetAlivePlayerByProfileID(companion.ProfileId));
             if (item == null) return " (the hit carries no weapon and none was found on her; quest kill objectives will not count it)";
             d.Weapon = item;
             return $" (the hit carried no weapon; filled in hers, {item.TemplateId})";

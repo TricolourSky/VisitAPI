@@ -48,6 +48,8 @@ static class StoryPerch
         public AICoreAgentBase Agent;
         public AICoreController Ctrl;
         public bool Placed, Joining;
+        /// 谁叫它跟上的（null = 本机玩家）
+        public Player Asker;
         /// 趴上去时把 followVar 清零了（玩家档案还没好就下一帧再写）
         public bool Flagged;
         public int Puts;
@@ -304,14 +306,18 @@ static class StoryPerch
 
     // ───────────────────────── 叫同伴跟上 ─────────────────────────
 
-    /// 对话执行到一句台词（TalkSpawns 的台词钩子）：是哪只的「叫同伴跟上」那一句就记下（对话关了再起身）
-    internal static void OnLine(string id)
+    /// 这一句是哪只的「叫同伴跟上」（客机据此决定要不要报给房主，兵在房主那边）
+    internal static bool Hears(string id) => id != null && joinLines.Contains(id);
+
+    /// 对话执行到一句台词（TalkSpawns 的台词钩子；who = 队友说的，null = 本机玩家）：是哪只的「叫同伴跟上」那一句就记下（对话关了再起身）
+    internal static void OnLine(string id, Player who)
     {
-        if (id == null || !joinLines.Contains(id)) return;
+        if (!Hears(id)) return;
         foreach (var p in perched)
         {
             if (p.E.JoinLine != id || p.Joining) continue;
             p.Joining = true;
+            p.Asker = who;
             p.JoinSince = -1f;
             Plugin.L.LogInfo($"VisitAPI: story spawn {p.E.Id}: the player asked {p.Name} to come along; she gets up when the dialogue closes.");
         }
@@ -320,7 +326,7 @@ static class StoryPerch
     /// 对话关了：先在它脚下补一块地图（补好或等满 5 秒），再放开、起身、交给同伴那一套。成了返回 true
     static bool TryJoin(Perched p)
     {
-        if (RaidCompanion.DialogOpen()) return false;
+        if (Room.InDialog(p.Asker)) return false;
         if (p.JoinSince < 0f) p.JoinSince = Time.time;
         if (!Walkable(p.Bot.Position) && Time.time - p.JoinSince < PatchWait)
         {
@@ -328,14 +334,14 @@ static class StoryPerch
             return false;
         }
         Release(p);
-        RaidCompanion.Adopt(p.E, p.Bot);
+        RaidCompanion.Adopt(p.E, p.Bot, StorySpawns.Leader(p.E, Singleton<GameWorld>.Instance, p.Asker));
         Flag(p, 1, "she came along");
         return true;
     }
 
     /// 读条目 `perch.followVar`：「这一局同伴跟上了没有」的档案变量。剧本里「一起去」写 `ifvar 变量=0`、叫同伴跟上的节点写 `set 变量=1`。
     /// 撤离 / 阵亡时客户端的变量整个盖回服务端（同 StoryHints），所以同伴趴上去时清零，真起身跟上时再记 1（Esc 关掉对话没点到 `set` 那条选项的保险）。
-    /// 写的是本局玩家档案（局内对话读写的就是这一份）。返回 false = 玩家档案还没好，下一帧再来
+    /// 写的是本局玩家档案（局内对话读写的就是这一份；联机时正在做这一步的人各写各的）。返回 false = 玩家档案还没好，下一帧再来
     static bool Flag(Perched p, int value, string why)
     {
         var e = p.E;
@@ -343,8 +349,11 @@ static class StoryPerch
         if (string.IsNullOrEmpty(v)) return true;
         try
         {
-            var vars = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance?.MainPlayer?.Profile?.ProfileVariables : null;
+            var world = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
+            if (!StorySpawns.Mine(e, world)) { StoryEvents.TellVar(e, v, value); return true; }
+            var vars = world?.MainPlayer?.Profile?.ProfileVariables;
             if (vars == null) return false;
+            StoryEvents.TellVar(e, v, value);
             MongoID id = v;   // 字符串隐式转换（同 StoryHints.MarkSeen）
             vars.SetVariableValue(id, value);
             Plugin.L.LogInfo($"VisitAPI: story spawn {e.Id}: variable {v} = {value} ({why}).");

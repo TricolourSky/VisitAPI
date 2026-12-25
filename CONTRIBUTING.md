@@ -30,11 +30,11 @@ Use the bug report template and include:
 ## Pull requests / 提 PR
 
 1. Fork, branch from `main`, and keep one topic per pull request.
-2. Build both projects with `-p:SkipDeploy=true`: 0 warnings, 0 errors.
+2. Build all three projects with `-p:SkipDeploy=true`: 0 warnings, 0 errors. The one in `Fika\` needs Fika installed in your SPT folder.
 3. Test in game, and say what you tested.
 
 1. Fork 后从 `main` 开分支，一个 PR 只做一件事。
-2. 两个工程都加 `-p:SkipDeploy=true` 编一遍：0 警告，0 错误。
+2. 三个工程都加 `-p:SkipDeploy=true` 编一遍：0 警告，0 错误。`Fika\` 那个要那份 SPT 里装着 FIKA。
 3. 进游戏测过，并写清楚测了什么。
 
 How to build is in the README, under "Build from source".

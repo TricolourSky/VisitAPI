@@ -13,6 +13,7 @@ namespace VisitAPI.Client;
 /// TriggerEnter，让 VisitPlace 目标照原生的路打勾；计时中途可按 `stay.events` 到点刷兵（每局每条一次，清零后不重复）。
 /// 出了盒子计时清零并提示；只在 `stay.quest` 处于 `stay.statuses` 时计时；倒计时显示在原生屏幕上方的绿色框（撤离倒计时那个）。
 /// ⚠️ 盒子本身不能交给原生触发检测（RaidTriggers 放的时候就把碰撞盒关了），不然一走进来就打勾。
+/// 联机：各人计各人的时；到点刷兵由房主刷，同一个区域的同一个事件一局只刷一次（谁先到点算谁的）。
 static class StayZones
 {
     sealed class Stay
@@ -30,6 +31,9 @@ static class StayZones
     const string LeftKey = "visitapi/stay/left";
 
     static readonly List<Stay> stays = new();
+    /// 联机：这一局已经刷过的事件（区域 id + 第几个），和替队友的区域摆的量尺（区域 id → 盒子）
+    static readonly HashSet<string> called = new(StringComparer.Ordinal);
+    static readonly Dictionary<string, GameObject> marks = new(StringComparer.Ordinal);
     static Stay boxOwner;
     static BattleUIPanelExtraction box;
     static string boxText;
@@ -43,6 +47,9 @@ static class StayZones
     {
         if (boxOwner != null) HideBox(boxOwner);
         stays.Clear();
+        called.Clear();
+        foreach (var go in marks.Values) if (go != null) UnityEngine.Object.Destroy(go);
+        marks.Clear();
         ZoneNavPatch.Clear();
     }
 
@@ -74,9 +81,13 @@ static class StayZones
         {
             s.Since = Time.time;
             Plugin.L.LogInfo($"VisitAPI: stay timer {s.Zone.Id} started ({rule.Seconds:0} s).");
-            // 区域里没有兵的导航网格就先补上（刷兵时算终点要用到），再提前生成兵
-            ZoneNavPatch.Ensure(s.Go, s.Zone.Id);
-            WarmEvents(s, world);
+            // 区域里没有兵的导航网格就先补上（刷兵时算终点要用到），再提前生成兵；兵在房主那边，客机只要告诉他
+            if (Room.Joined) Room.Ask("zone", "start\t" + s.Zone.Id);
+            else
+            {
+                ZoneNavPatch.Ensure(s.Go, s.Zone.Id);
+                WarmEvents(s.Zone, s.Fired, world);
+            }
         }
         var t = Time.time - s.Since;
         FireEvents(s, world, player, t);
@@ -96,11 +107,11 @@ static class StayZones
     }
 
     /// 计时一开始就让还没触发的事件先生成兵的档案（档案大，等到点再生成会晚到）；每局每条只生成一次。
-    static void WarmEvents(Stay s, GameWorld world)
+    static void WarmEvents(Zone z, HashSet<int> fired, GameWorld world)
     {
-        var events = s.Zone.Stay.Events;
+        var events = z.Stay.Events;
         for (var i = 0; i < events.Count; i++)
-            if (!s.Fired.Contains(i)) StorySpawns.Warm(world, events[i].Spawn);
+            if (fired?.Contains(i) != true) StorySpawns.Warm(world, events[i].Spawn);
     }
 
     static void FireEvents(Stay s, GameWorld world, Player player, float t)
@@ -109,9 +120,33 @@ static class StayZones
         for (var i = 0; i < events.Count; i++)
         {
             if (t < events[i].At || !s.Fired.Add(i)) continue;
-            Plugin.L.LogInfo($"VisitAPI: stay timer {s.Zone.Id} reached {events[i].At:0} s, calling spawn '{events[i].Spawn}'.");
-            StorySpawns.Fire(world, events[i].Spawn, s.Go.transform.position, player, s.Go);
+            if (Room.Joined) { Room.Ask("zone", $"event\t{s.Zone.Id}\t{i}"); continue; }
+            Call(s.Zone, i, world, player, s.Go);
         }
+    }
+
+    /// 到点刷兵：冲着 player。联机时别人先到点刷过了就不再刷
+    static void Call(Zone z, int i, GameWorld world, Player player, GameObject area)
+    {
+        if (!called.Add(z.Id + "#" + i) && Room.Crowded) return;
+        var ev = z.Stay.Events[i];
+        Plugin.L.LogInfo($"VisitAPI: stay timer {z.Id} reached {ev.At:0} s, calling spawn '{ev.Spawn}'.");
+        StorySpawns.Fire(world, ev.Spawn, area.transform.position, player, area);
+    }
+
+    /// 房主：队友的计时区开始计时（start：补路、先生成兵）/ 到了第几个事件（event）。区域自己这边多半没放（门是各人的），照区域表摆一个量尺
+    internal static void FromMate(Player who, string[] f)
+    {
+        var world = Singleton<GameWorld>.Instance;
+        var z = f.Length < 2 ? null : ZoneSource.For(world?.LocationId ?? "").Find(x => x.IsStay && x.Id == f[1]);
+        if (z == null) return;
+        if (!marks.TryGetValue(z.Id, out var area) || area == null) marks[z.Id] = area = RaidTriggers.Measure(z);
+        if (f[0] == "start")
+        {
+            ZoneNavPatch.Ensure(area, z.Id);
+            WarmEvents(z, null, world);
+        }
+        else if (f.Length > 2 && int.TryParse(f[2], out var i) && i >= 0 && i < z.Stay.Events.Count) Call(z, i, world, who, area);
     }
 
     static void Finish(Stay s, Player player)

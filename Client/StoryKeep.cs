@@ -12,6 +12,7 @@ namespace VisitAPI.Client;
 /// 开打满 60 秒还没有活着的（原版抽中了的最多等 180 秒）就照原版波次补一组；不算数地死了就在玩家看不见的原生刷兵点整组重刷（谁死算数见 Fallen，按 F 换新见 TalkRefresh）。
 /// 做法全走原生：抄一份 BossSpawnWaves 的波次 → Init() → IgnoreMaxBots → PerfectPos = 玩家看不见的刷兵点 → BotSpawner.ActivateBotsByWave；活人用 LeaveData.RemoveFromMap()，尸体见 RemoveBody。
 /// ⚠️ 波次必须 Init()：不 Init 保镖是 0 个、区域乱挑。
+/// 联机：只有房主管；房间里谁的门开着都算，谁打死的都算玩家打死的，打死以后还有人没打到就再补一组。
 static class StoryKeep
 {
     /// 条目的 `keep`
@@ -30,6 +31,8 @@ static class StoryKeep
         public bool ByPlayer;
         /// 算数：死在玩家名下、而且死的时候开着的那段门不是「按 F 再补」的那种（任务算了这次击杀）
         public bool Counted;
+        /// 什么时候死的
+        public float DiedAt;
     }
 
     /// 开打多久（秒）以后才看「这一局有没有他」（原版 BOSS 开打后陆续激活）；原版这局抽中了却还没人出来，最多再等到这么久
@@ -40,6 +43,8 @@ static class StoryKeep
     const int MaxRestores = 6;
     /// 刷兵点离玩家这么远（米）就算看不见
     const float FarEnough = 250f;
+    /// 联机：算数地死了以后过这么久（秒）门还开着 = 房间里还有人没打到他
+    const float StillNeeded = 20f;
 
     static readonly List<StorySpawns.Entry> entries = new();
     static readonly Dictionary<string, Member> members = new(StringComparer.Ordinal);
@@ -57,6 +62,7 @@ static class StoryKeep
     public static void Begin(GameWorld world)
     {
         Clear();
+        if (Room.Joined) return;
         foreach (var e in StorySpawns.KeepEntries(world?.LocationId))
             if (StorySpawns.Could(e, world)) entries.Add(e);
         if (entries.Count == 0) return;
@@ -66,6 +72,15 @@ static class StoryKeep
             if (!Same(e.Role, bossRole))
                 Plugin.L.LogWarning($"VisitAPI: keep-alive rule {e.Id ?? e.Role} on {world?.LocationId} is for {e.Role}, but only one boss per map can be kept ({bossRole}); {e.Role} will not be kept.");
         Plugin.L.LogInfo($"VisitAPI: {entries.Count} keep-alive rule(s) for {bossRole} on {world?.LocationId}.");
+    }
+
+    /// 联机：这一条自己用不着，队友这一局还用得着 → 加进来（一张图还是只保一种老大）
+    internal static void Join(StorySpawns.Entry e)
+    {
+        if (entries.Contains(e) || bossRole != null && !Same(e.Role, bossRole)) return;
+        entries.Add(e);
+        bossRole ??= e.Role;
+        Plugin.L.LogInfo($"VisitAPI: keep-alive rule {e.Id ?? e.Role} for {bossRole}: another player in the room may need it.");
     }
 
     public static void Clear()
@@ -106,7 +121,7 @@ static class StoryKeep
     /// 老大死了：算数的不补（任务完成、门自己关）；「按 F 再补」那一段里玩家打死的等按 F；别的（别人打死 / 上一段玩家打死没补上）在看不见的点补
     static void Fallen(StorySpawns.Entry e, Member dead)
     {
-        if (dead.Counted) return;
+        if (dead.Counted && !(Room.Crowded && Time.unscaledTime - dead.DiedAt > StillNeeded)) return;
         if (dead.ByPlayer && e.Keep.RefreshOnTalk.Count > 0) return;
         Restore($"{dead.Name} died {(dead.ByPlayer ? "before it could count" : "to someone else")}", true);
     }
@@ -155,7 +170,7 @@ static class StoryKeep
             members[p.ProfileId] = new Member { P = p, Name = p.Profile?.Info?.Nickname ?? role, Boss = boss };
         }
         foreach (var m in members.Values)
-            if (!m.Dead && !IsAlive(m.P)) m.Dead = true;
+            if (!m.Dead && !IsAlive(m.P)) { m.Dead = true; m.DiedAt = Time.unscaledTime; }
     }
 
     static bool BossAlive()
@@ -186,7 +201,7 @@ static class StoryKeep
     static StorySpawns.Entry OpenEntry(GameWorld world)
     {
         foreach (var e in entries)
-            if (StorySpawns.QuestOk(e, world, out _)) return e;
+            if (StorySpawns.Whose(e, world, out _) != null) return e;
         return null;
     }
 
@@ -240,13 +255,13 @@ static class StoryKeep
     /// 原版波次的区域（BossZone，逗号分开）里玩家看不见（挡着或 250 米外）的原生刷兵点，随机一个（连同所在区域）；没有给 (null, null)
     static (string zone, Vector3? spot) HiddenSpot(BotSpawner sp, BossLocationSpawn native)
     {
-        var me = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance?.MainPlayer : null;
+        var people = Room.People(Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null);
         var names = (native.BossZone ?? "").Split(',');
         var hidden = new List<(string, Vector3)>();
         foreach (var (z, p, _) in StorySpawns.SpawnPoints(sp))
         {
             if (z?.NameZone == null || Array.IndexOf(names, z.NameZone) < 0) continue;
-            if (me == null || Unseen(me.Position + Vector3.up * 1.5f, p)) hidden.Add((z.NameZone, p));
+            if (people.TrueForAll(me => Unseen(me.Position + Vector3.up * 1.5f, p))) hidden.Add((z.NameZone, p));
         }
         if (hidden.Count == 0) return (null, null);
         var pick = hidden[UnityEngine.Random.Range(0, hidden.Count)];
@@ -311,7 +326,8 @@ static class StoryKeep
             {
                 if (!members.TryGetValue(__instance.ProfileId ?? "", out var m)) return;
                 m.Dead = true;
-                m.ByPlayer = IsMainPlayer(aggressor);
+                m.DiedAt = Time.unscaledTime;
+                m.ByPlayer = IsPlayer(__instance, aggressor);
                 var world = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
                 m.Counted = m.ByPlayer && OpenEntry(world)?.Keep.RefreshOnTalk.Count is null or 0;
                 Plugin.L.LogInfo($"VisitAPI: keep-alive: {m.Name} ({(m.Boss ? "the boss" : "an escort")}) was killed by {Who(aggressor)}"
@@ -321,10 +337,12 @@ static class StoryKeep
         }
     }
 
-    static bool IsMainPlayer(IPlayer a)
+    /// 玩家打死的；联机时房间里哪个真人打死的都算，同伴打死、算给了队友的也算
+    static bool IsPlayer(Player victim, IPlayer a)
     {
         var me = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance?.MainPlayer : null;
-        return a != null && me != null && a.ProfileId == me.ProfileId;
+        if (a != null && me != null && a.ProfileId == me.ProfileId) return true;
+        return Room.Crowded && a != null && (!a.IsAI || RaidCompanion.Credits(a, Role(victim)));
     }
 
     // ───────────────────────── 小工具 ─────────────────────────

@@ -6,7 +6,7 @@ using UnityEngine;
 namespace VisitAPI.Client;
 
 /// 剧情包里刷兵条目写 `leave: { quest, statuses?, done?, undone? }`：门开着，就让这条刷出来、还活着的人原生「离开地图」。
-/// 哪个门、谁走全由剧情包写。
+/// 哪个门、谁走全由剧情包写。联机：有人的门开了、而且房间里没有别人还用得着他们才走（StorySpawns.ShouldLeave）。
 static class StoryLeave
 {
     static readonly List<StorySpawns.Entry> entries = new();
@@ -18,7 +18,7 @@ static class StoryLeave
     public static void Begin(GameWorld world)
     {
         Clear();
-        entries.AddRange(StorySpawns.LeaveEntries(world?.LocationId));
+        if (!Room.Joined) entries.AddRange(StorySpawns.LeaveEntries(world?.LocationId));
     }
 
     public static void Clear()
@@ -35,7 +35,7 @@ static class StoryLeave
         next = Time.unscaledTime + 0.5f;
         foreach (var e in entries)
         {
-            if (!StorySpawns.QuestOk(e.Leave, world, out _)) continue;
+            if (!StorySpawns.ShouldLeave(e, world)) continue;
             var who = Leaving(world, e.Id);
             if (who.Count == 0) continue;
             foreach (var bot in who) TakeOff(e, bot);
@@ -63,7 +63,7 @@ static class StoryLeave
         try
         {
             // 每一处管着它的都先收干净（大脑装回去、名单拿掉），再离开地图
-            if (NpcTalk.IsWith(bot)) NpcTalk.End("it is leaving the map");
+            NpcTalk.End(bot, "it is leaving the map");
             StoryPerch.Forget(bot);
             EscortFollow.Forget(bot);
             StoryRush.Forget(bot);

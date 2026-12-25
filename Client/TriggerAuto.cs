@@ -24,7 +24,7 @@ static class TriggerAuto
 
     /// 战局：这个点现在该弹了吗（distance = 镜头到坐标，reach = 半径）。触发区开始算数（RaidTriggers.ZonesLive）才判
     public static bool RaidDue(Zone z, float distance, float reach) =>
-        distance <= reach && RaidTriggers.ZonesLive && !Fired.Contains(z.Id) && !Busy(inRaid: true);
+        distance <= reach && RaidTriggers.ZonesLive && !Fired.Contains(z.Id) && !Busy(inRaid: true) && !Room.Occupied(z.Id);
 
     /// 藏身处：这个点现在该弹了吗（near = 菜单该出这个选项的那个判断；`enter N` 的点传 EnterReady）
     public static bool HideoutDue(Zone z, bool near) =>
@@ -35,7 +35,7 @@ static class TriggerAuto
 
     /// 战局：`enter N` 的对话点到点了吗。不看距离、不看朝向，门由调用方判；普通地图从开打起数，不等出生补检
     public static bool EnterDue(Zone z) =>
-        EnterReady(z) && !Fired.Contains(z.Id) && !Busy(inRaid: true);
+        EnterReady(z) && !Fired.Contains(z.Id) && !Busy(inRaid: true) && !Room.Occupied(z.Id);
 
     /// 战局：替玩家按那一下 F（执行入口的 _InteractionStates_b__9_0()，里面就是 StartDialog()）。先记「弹过了」，开失败也不重试。
     /// ⚠️ 按之前要先调原生 InteractionStates(玩家的 GamePlayerOwner)：它顺手记下「谁在操作」（_gamePlayerOwner），开对话要用；
@@ -43,6 +43,7 @@ static class TriggerAuto
     public static void OpenRaid(Zone z, RaidDialogEntryPoint ep, Player player, float distance)
     {
         Fired.Add(z.Id);
+        Room.WatchOpen(() => Fired.Remove(z.Id));   // 联机：被队友抢先占了这个点就过一会再弹
         lastOpenAt = Time.unscaledTime;
         try
         {

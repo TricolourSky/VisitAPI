@@ -209,8 +209,9 @@ static partial class EscortFollow
         }
         mates.RemoveAll(m => !Alive(m.Bot));   // 死了的兵大脑由原生销毁，不用装回去
         if (mates.Count == 0) return;
-        if (!Alive(owner))
+        if (!Room.Here(owner))
         {
+            if (EscortRaid.NextOwner()) { NewOwner(EscortRaid.Owner); return; }
             Plugin.L.LogInfo("VisitAPI: AI teammates: the player is down; they use their own AI from now on.");
             Clear();
             return;
@@ -226,6 +227,27 @@ static partial class EscortFollow
         foreach (var m in mates) Step(m, heading);
         mates.RemoveAll(HandOff);   // 带路走到终点的交给 StoryPerch 就地蹲守（循环里不能删，放到这里）
         Progress();
+    }
+
+    /// 联机：换个人跟。上一个人的脚印、朝向、快慢全作废，从新的人现在站的地方重新算；原生的队长也要重认（Bind）
+    static void NewOwner(Player next)
+    {
+        owner = next;
+        EscortTrail.Clear();
+        headingSet = alert = ownerOnMesh = false;
+        facingSince = stillSince = -1f;
+        ownerMovedAt = ownerSprintAt = -10f;
+        ownerSampledAt = ownerSpeed = ownerOriginAt = 0f;
+        ownerOrigin = null;
+        order = Order.Follow;
+        foreach (var m in mates)
+        {
+            m.Bound = m.Returning = false;
+            m.Hop = null;
+            m.LastPathAt = -10f;
+            m.FarSince = m.UnreachableSince = 0f;
+            if (m.Parked) Unpark(m);
+        }
     }
 
     /// 战局在收尾（撤离 / 结束）：原生正在销毁兵，这时再推会读到空。游戏没了也算。读不到状态当没在收尾（出错由 Step 自己兜）
@@ -1347,14 +1369,14 @@ static partial class EscortFollow
             wm = bot.WeaponManager;
             me = bot.GetPlayer;
             if (med == null || wm == null || me == null) return;
-            if (med.Using || wm.Reload == null || wm.Reload.Reloading || wm.Grenades?.ThrowindNow == true) return;
+            if (med.Using || wm.Reload == null || EscortCombat.Reloading(wm.Reload) || wm.Grenades?.ThrowindNow == true) return;
             if (me.HandsController != null && me.HandsController.IsInInteractionStrictCheck()) return;
         }
         catch (Exception e) { Warn("care", "AI teammates could not check whether they can heal or reload: " + e.GetBaseException().Message); return; }
         // 四步各自兜底：一步出错不连累后面几步，日志带步骤名
         if (Care("stim", () => Stim(m, med, me)) || EscortCombat.Engaged(m.Bot)) return;
         if (Care("aid", () => Aid(m, med)) || Care("surgery", () => Surgery(m, med))) return;
-        // 切回主武器时原生自己压满弹匣，到手上以后下面这步把弹匣换上
+        // 主武器到手上以后，由下面这步补弹
         if (Care("main", () => EscortCombat.BackToMain(m.Bot))) return;
         Care("reload", () => { TopUp(wm, ref m.ReloadAt); return true; });
     }
@@ -1397,19 +1419,24 @@ static partial class EscortFollow
         return true;
     }
 
-    /// 弹匣不到七成就换（原生结束射击、换弹匣或压子弹，没弹了它自己切副武器）；reloadAt = 下一次能试的时刻（试了等 3 秒）。趴着的同伴（StoryPerch）也用
+    /// 弹匣不到七成就补（原生结束射击、换弹匣或一发发压）；reloadAt = 下一次能试的时刻（试了等 3 秒）。趴着的同伴（StoryPerch）也用。
+    /// ⚠️ 主武器里还有子弹时，补弹这一下不许它收枪：原生 TryReload 觉得还不该换（敌人看得见 / 刚见过 / 还剩一半）又记着敌人，就直接换成副武器，BackToMain 换回来又被收走；一发不剩才照原生
     internal static void TopUp(BotWeaponManager wm, ref float reloadAt)
     {
         if (Time.time < reloadAt || wm.IsMelee || !wm.IsReady) return;
         var r = wm.Reload;
         var sc = wm.ShootController;
-        if (r == null || r.Reloading || sc == null || !sc.CanStartReload()) return;
+        if (r == null || EscortCombat.Reloading(r) || sc == null || !sc.CanStartReload()) return;
         var jam = wm.Malfunctions;
         if (jam != null && jam.HaveMalfunction() && jam.MalfunctionType() != Weapon.EMalfunctionState.Misfire) return;
         var max = r.MaxBulletCount;
         if (max <= 0 || (float)r.BulletCount / max >= 0.7f) return;
         reloadAt = Time.time + 3f;
-        r.TryReload();
+        var sel = wm.Selector;
+        var keep = r.BulletCount > 0 && sel != null && sel.LastEquipmentSlot == sel._mainWeapon && sel._canChangeToSupportWeapons;
+        if (keep) sel._canChangeToSupportWeapons = false;
+        try { r.TryReload(); }
+        finally { if (keep) sel._canChangeToSupportWeapons = true; }
     }
 
     static bool InSurgery(BotOwner bot) => bot.Medecine?.SurgicalKit?.Using == true;

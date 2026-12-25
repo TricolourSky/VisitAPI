@@ -16,7 +16,7 @@
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <!-- ⚠️ Debug 配置也要开优化：不开的话运行时一点不优化，每帧跑的代码慢约 10 倍 -->
     <Optimize>true</Optimize>
-    <Version>1.4.0</Version>
+    <Version>1.4.1</Version>
     <GameDir Condition="'$(GameDir)' == ''">D:\SPT</GameDir>
   </PropertyGroup>
 

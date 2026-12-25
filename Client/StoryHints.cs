@@ -33,7 +33,7 @@ public static class StoryHints
     }
 
     /// 显示多久（秒）。窗底有计时条，到点自己收。
-    const float ShowSeconds = 15f;
+    const float ShowSeconds = 30f;
     /// 任务 / 目标多久看一次（秒）。要过一遍档案里全部任务，不用每 0.25 秒都看。
     const float QuestCheckInterval = 1f;
 
@@ -283,7 +283,7 @@ public static class StoryHints
     }
 
     static readonly List<Pending> Sent = new();
-    /// 弹出去几秒后看一眼。原生被顶掉的那种 1.5 秒内就收完了，15 秒的寿命还远没到。
+    /// 弹出去几秒后看一眼。原生被顶掉的那种 1.5 秒内就收完了，30 秒的寿命还远没到。
     const float ConfirmAfter = 2f;
     /// 被顶掉以后最多再弹几次。
     const int Resends = 2;

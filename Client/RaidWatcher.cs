@@ -7,7 +7,7 @@ using UnityEngine;
 namespace VisitAPI.Client;
 
 /// 轮询调度所有模块的总拍子：每帧一拍（TickEveryFrame）+ 每 0.25 秒一拍（TickEverywhere / 进出战局 / TickRaid）；
-/// GameWorld 从没有变成有 MainPlayer 就是进战局（藏身处也算）：放触发体、各模块 Begin，变回没有就收掉。
+/// GameWorld 从没有变成有 MainPlayer 就是进战局（藏身处也算，专用主机例外见 IsInRaid）：放触发体、各模块 Begin，变回没有就收掉。
 /// 用轮询不打补丁，不依赖具体函数名。
 /// ⚠️ 构造函数必须接 IntPtr 并传给基类（Il2CppInterop 注入的 MonoBehaviour 的规矩）。
 public sealed class RaidWatcher : MonoBehaviour
@@ -110,6 +110,11 @@ public sealed class RaidWatcher : MonoBehaviour
 
     void TickEverywhere()
     {
+        // 装了 FIKA：接上联网那个小插件（第一拍做一次；这时所有插件都加载完了）
+        Run(FikaLink.Load, "VisitAPI: connecting to FIKA failed: ");
+        // 装了动态地图：把剧情任务标到它的地图上（同样只做一次）
+        Run(DynamicMapsLink.Load, "VisitAPI: connecting to Dynamic Maps failed: ");
+
         // 定时章节任务到点自动开始（大厅 / 藏身处 / 战局里都查）
         Run(() => TimedTasks.Tick(inRaid), "VisitAPI: timed task tick failed: ");
 
@@ -128,10 +133,11 @@ public sealed class RaidWatcher : MonoBehaviour
 
     // ⚠️ 必须等 MainPlayer 就位才放触发体：只看 GameWorld 会跑得太早，拿不到玩家档案，
     // 任务状态的门读不到东西只能放行，剧情还没走到的触发点就被放下了。
+    // ⚠️ FIKA 专用主机没有自己的玩家，MainPlayer 一直是空的，等不来：地图有了就算进图（它也不放触发体）。
     static bool IsInRaid(GameWorld world) =>
         world != null
         && !string.IsNullOrEmpty(world.LocationId)
-        && world.MainPlayer != null;
+        && (world.MainPlayer != null || Room.Headless);
 
     /// 日志用：世界的 IL2CPP 类名 + 地图
     static string Describe(GameWorld world)
@@ -148,6 +154,7 @@ public sealed class RaidWatcher : MonoBehaviour
         Reported.Clear();   // 每一局各报一次
         Shared.ResetWarnings();   // 各模块的一次性警告同样每局各报一次
         StoryEvents.Clear();
+        Room.Begin();   // 联机的记账从头来。⚠️ 排在最前面：下面各模块开局都要看自己是不是进了别人的房间
         RunLoud(() => RaidTriggers.Spawn(world), "VisitAPI: placing trigger zones failed: ");
         // 剧情提示小窗：挑出这张图上走到某处 / 进图就弹的（TickRaid 里等玩家能动了再判）
         RunLoud(() => StoryHints.Begin(world), "VisitAPI: preparing story hints failed (raid unaffected): ");
@@ -176,6 +183,7 @@ public sealed class RaidWatcher : MonoBehaviour
     {
         inRaid = false;
         Plugin.L.LogInfo($"VisitAPI: left the raid / the hideout, game world now {Describe(world)}.");
+        Room.Reset();
         StoryEvents.Clear();
         Run(RaidTriggers.ResetMissionSignals, "VisitAPI: resetting the get-up signals failed: ");
         Run(StorySpawns.Clear, "VisitAPI: clearing story spawns failed: ");
@@ -188,6 +196,7 @@ public sealed class RaidWatcher : MonoBehaviour
         Run(StoryHints.Clear, "VisitAPI: clearing story hints failed: ");
         Run(RaidNpcs.Clear, "VisitAPI: clearing raid NPCs failed: ");
         Run(HideoutCast.Clear, "VisitAPI: clearing hideout characters failed: ");
+        Run(DynamicMapsLink.Clear, "VisitAPI: clearing the Dynamic Maps link failed: ");
         // 现场补的地图出图就拆（运行时加的网格不跟场景走，带到下一张图会在同样坐标多出一块）
         Run(TrailNav.Clear, "VisitAPI: removing companion path patches failed: ");
         Run(RaidTriggers.Clear, "VisitAPI: clearing trigger zones failed: ");
@@ -195,6 +204,8 @@ public sealed class RaidWatcher : MonoBehaviour
 
     static void TickRaid(GameWorld world)
     {
+        // 联机：客机报自己的门、房主等人报到（单人当场返回）
+        Run(() => Room.Tick(world), "VisitAPI: FIKA room tick failed: ");
         Run(() => StorySpawns.Tick(world), "VisitAPI: story spawn tick failed: ");
 
         // 计时区的倒计时 / 事件，和事件刷出来的兵往警戒区压
@@ -223,6 +234,8 @@ public sealed class RaidWatcher : MonoBehaviour
         Run(() => TriggerQuest.Tick(world), "VisitAPI: trigger quest tick failed: ");
         // 藏身处角色：门开了造人、关了收掉
         Run(() => HideoutCast.Tick(world), "VisitAPI: hideout character tick failed: ");
+        // 动态地图上的任务点（排在最后：这一拍门开了 / 人刷出来了 / 任务动了都算进去）
+        Run(() => DynamicMapsLink.Tick(world), "VisitAPI: Dynamic Maps tick failed: ");
     }
 
     /// 剧情的几样：沿路线走的那队兵、门一开就刷的兵、剧情里的人到点离开地图、对话关了上身体效果

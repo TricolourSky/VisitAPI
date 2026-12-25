@@ -64,16 +64,16 @@ public class StoryState(ISptLogger<StoryState> log, TemplateTable templates, Sav
         {
             // ⚠️ 不用 SPT 的 AbstractPatch.Enable()：它一开头比对「调用方程序集」，对不上就静默 return、不报错；直接用 Harmony 挂，挂完马上自己查一遍。
             var harmony = new HarmonyLib.Harmony("com.sora.visitapi.server.story");
-            // 三个挂点：① HandlePostRaidPmc 普通战局撤离合并完再补；② EndLocalRaidAsync 撤离总入口（⚠️ 新手教程撤离不调 ①：记完「Tutorial finished」
-            // 就 return、档案一点不合并，只有这里补得上）；③ CompleteStoryQuest 撤掉重复发给客户端的自动开始任务（StoryQuestCompletePatch）
+            // 三个挂点：① HandlePostRaidPmc 普通战局撤离合并完再补，卡住的章节任务也在这里交掉（StuckTasks）；② EndLocalRaidAsync 撤离总入口（⚠️ 新手教程撤离不调 ①：
+            // 记完「Tutorial finished」就 return、档案一点不合并，只有这里补得上）；③ CompleteStoryQuest 撤掉重复发给客户端的自动开始任务、拦重复交的（StoryQuestCompletePatch）
             var hooked = 0;
-            foreach (var (what, whatEn, target, patchClass, postfix) in new (string, string, Func<MethodBase>, Type, string)[]
+            foreach (var (what, whatEn, target, patchClass, prefix, postfix) in new (string, string, Func<MethodBase>, Type, string?, string)[]
                      {
-                         ("撤离后补剧情页 / 日志", "fill in the story page / log after extraction", PostRaidPatch.Target, typeof(PostRaidPatch), nameof(PostRaidPatch.Postfix)),
-                         ("新手教程撤离后补剧情页 / 日志", "fill in the story page / log after the tutorial extraction", PostRaidPatch.RaidEndTarget, typeof(PostRaidPatch), nameof(PostRaidPatch.RaidEndPostfix)),
-                         ("主菜单不重复弹章节开始", "no repeated chapter-start popups in the main menu", StoryQuestCompletePatch.Target, typeof(StoryQuestCompletePatch), nameof(StoryQuestCompletePatch.Postfix))
+                         ("撤离后补剧情页 / 日志、交掉卡住的任务", "fill in the story page / log and hand in stuck quests after extraction", PostRaidPatch.Target, typeof(PostRaidPatch), nameof(PostRaidPatch.Prefix), nameof(PostRaidPatch.Postfix)),
+                         ("新手教程撤离后补剧情页 / 日志", "fill in the story page / log after the tutorial extraction", PostRaidPatch.RaidEndTarget, typeof(PostRaidPatch), null, nameof(PostRaidPatch.RaidEndPostfix)),
+                         ("主菜单不重复弹章节开始", "no repeated chapter-start popups in the main menu", StoryQuestCompletePatch.Target, typeof(StoryQuestCompletePatch), nameof(StoryQuestCompletePatch.Prefix), nameof(StoryQuestCompletePatch.Postfix))
                      })
-                if (Shared.Hook(log, harmony, target, patchClass, null, postfix,
+                if (Shared.Hook(log, harmony, target, patchClass, prefix, postfix,
                         m => $"[VisitAPI] 补丁 {m.Name} 挂完一查没挂上，{what}不会生效 / The hook on {m.Name} didn't stick, so “{whatEn}” won't work",
                         e => $"[VisitAPI] 补丁挂不上，{what}不会生效 / Couldn't hook, so “{whatEn}” won't work: {e.Message}")) hooked++;
             patched = hooked > 0;
@@ -363,9 +363,20 @@ public static class PostRaidPatch
         typeof(LocationLifecycleService).GetMethod("HandlePostRaidPmc", BindingFlags.Instance | BindingFlags.NonPublic)
         ?? throw new MissingMethodException(nameof(LocationLifecycleService), "HandlePostRaidPmc");
 
-    public static void Postfix(SptProfile fullServerProfile)
+    /// 合并之前：记下服务端已经收过「交任务」的内容包任务（合并会用客户端那份任务状态整个盖掉，盖回去的不能再发一遍奖励，见 StuckTasks.PutBack）
+    public static void Prefix(SptProfile fullServerProfile, out HashSet<MongoId>? __state)
     {
-        // AfterRaid 自己会把异常记下来；这里再兜一层，补不上也不能把整个撤离流程弄崩
+        __state = null;
+        try { __state = StuckTasks.Current?.Finished(fullServerProfile?.CharacterData?.PmcData); }
+        catch { }
+    }
+
+    /// 合并之后：先把卡住的章节任务交掉，再补剧情状态（补的东西要按任务的新状态来）
+    public static void Postfix(MongoId sessionId, SptProfile fullServerProfile, HashSet<MongoId>? __state)
+    {
+        // 两个 AfterRaid 自己会把异常记下来；这里再兜一层，补不上也不能把整个撤离流程弄崩
+        try { StuckTasks.Current?.AfterRaid(sessionId, fullServerProfile, __state); }
+        catch { }
         try { StoryState.Current?.AfterRaid(fullServerProfile?.CharacterData?.PmcData, "合并档案后", "after merging the profile"); }
         catch { }
     }

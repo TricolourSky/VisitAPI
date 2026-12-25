@@ -8,13 +8,14 @@ using EFT.UI;
 using Il2CppInterop.Runtime;
 using SPTushonka.Common.Http;
 using UnityEngine;
-using static VisitAPI.Client.Shared;   // Str：读包 JSON；IsTutorialMap：新手教程图
+using static VisitAPI.Client.Shared;   // Str：读包 JSON；IsTutorialMap：新手教程图；Alive：兵活着没
 
 namespace VisitAPI.Client;
 
 /// 进图会合（只在 PMC 局）：后台问服务端 /visitapi/escort/raid 有没有单，有就读图期间生成档案（要一分钟上下）、改代号、换外观（EscortLooks），等开打且玩家落地后在他身边取点逐只激活、交给 EscortFollow；
 /// 到齐后右上角提示、服务端 /consume 清订单（本局和菜单档案的变量也清）。RaidWatcher 调 Begin / Tick / Clear；战局同伴（RaidCompanion）也借这里登记（Enlist / Join）。
 /// 敌我归 EscortGuard（靠这里登记的档案 id、本人和组认人），到齐后每 5 秒请它对一次账。
+/// 联机：AI 队友只在自己当房主时来；战局同伴可以跟着队友（Join 的 who），这一队一次只认一个主人（owner）。
 static class EscortRaid
 {
     enum Stage { Idle, Asking, Waiting, Building, Dressing, Placing, Activating, Arriving }
@@ -81,6 +82,7 @@ static class EscortRaid
     public static void Begin(GameWorld world)
     {
         Clear();
+        if (Room.Joined || Room.Headless) return;
         owner = world?.MainPlayer;
         location = world?.LocationId ?? "";
         if (owner == null || owner.Side == EPlayerSide.Savage || location.IndexOf("hideout", StringComparison.OrdinalIgnoreCase) >= 0) return;
@@ -176,6 +178,8 @@ static class EscortRaid
         spawner = retried ? StorySpawns.ReadySpawner() : StorySpawns.CreatorSpawner();
         if (spawner == null)
         {
+            // ⚠️ 没开打不算时间：FIKA 房主点了「启动战局」以后才有刷兵器，等人等多久都有可能
+            if (!Room.Started()) { deadline = Time.unscaledTime + ReadyTimeout; return; }
             if (Time.unscaledTime > deadline) Fail($"the bot system was not ready after {ReadyTimeout:0} s");
             return;
         }
@@ -348,13 +352,27 @@ static class EscortRaid
     }
 
     /// 战局同伴到了：和队友一样登记、暂停巡逻、敌我当场重算、交给 EscortFollow 跟着走（Activated），之后同样每 5 秒对账。没点队友也照样跑。
-    public static void Join(BotOwner bot)
+    /// who = 跟谁（null = 本机玩家）；房主这一局带着 AI 队友 / 已经有同伴了就都跟原来那个人
+    public static void Join(BotOwner bot, Player who)
     {
+        if (who != null && stage == Stage.Idle && !arrived.Exists(Alive)) owner = who;
         if (owner == null) return;
+        if (Room.Crowded) Plugin.L.LogInfo($"VisitAPI: FIKA room: {bot?.Profile?.Info?.Nickname} goes with {owner.Profile?.Info?.Nickname}.");
         Activated(bot);
         nextReconcile = 0f;
         describe = true;
         describeBy = Time.unscaledTime + 15f;
+    }
+
+    /// 跟着的那个人倒下 / 撤离了（EscortFollow）：联机时换跟房间里还在做要她的那一步的人，返回 true；没有这样的人 = false（交还原生）
+    internal static bool NextOwner()
+    {
+        if (!Room.Crowded) return false;
+        var next = RaidCompanion.NextOwner(arrived, Comfort.Common.Singleton<GameWorld>.Instance);
+        if (next == null) return false;
+        owner = next;
+        Plugin.L.LogInfo($"VisitAPI: AI teammates: the player they followed is out of the raid; they follow {next.Profile?.Info?.Nickname} now.");
+        return true;
     }
 
     /// 激活回调：登记本人和组、暂停巡逻（大脑还没激活、跟随还没接手时不被巡逻路线拉走），敌我当场重算，交给 EscortFollow 跟着玩家走。

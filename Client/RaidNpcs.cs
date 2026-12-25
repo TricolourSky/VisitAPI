@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Comfort.Common;
@@ -15,6 +16,8 @@ namespace VisitAPI.Client;
 /// 战局内 NPC 互动对话（RaidWatcher 推）：包里 `npcs\*.json` 指定的兵（刷兵条目 / 兵种 / 名字），条件满足时他那一组不打玩家（NpcGuard）、准星对着他出原生「按 F」、
 /// 按 F 从剧本的那个节点开原生战局对话（入口的 _pointId 用编译器在 StartPoints 登记的节点起点 id，开对话那一下交给 DialogStartPatches）、对话时他站住看着玩家（NpcTalk）。
 /// 「按 F」照局内对话点（RaidTriggers）：把一个原生 RaidDialogEntryPoint 挪到准星前 0.6 米；原生不会对着活人出交互，所以兵身上不挂东西。
+/// 联机：兵在房主那边，客机上只有个影子（没有 BotOwner）。房主把哪几个兵能聊告诉大家（Announce → Learn），客机照样自己判门、出「按 F」、开自己的对话，
+/// 再报一声「我在和他说话」，房主让那个兵站住看着他（TalkTo）。
 static class RaidNpcs
 {
     internal sealed class Def
@@ -41,9 +44,12 @@ static class RaidNpcs
     sealed class Npc
     {
         public Player Player;
+        /// 客机上是 null（兵在房主那边）
         public BotOwner Bot;
         public Def Def;
         public bool Announced;
+        public Vector3 At => Bot != null ? Bot.Position : Player.Position;
+        public string Name => RaidNpcs.Name(Player?.Profile);
     }
 
     /// 对话点默认提示语（「对话 / Talk」，服务端自带各语言），同 RaidTriggers
@@ -70,6 +76,9 @@ static class RaidNpcs
     static bool warnedTick;
     /// 自动开口后这个时刻之前入口不动（AutoOpen）
     static float autoHoldUntil;
+    /// 客机：房主说能聊的兵（档案 id → 这会儿能不能聊）。房主：场上的兵是不是 NPC（认过的记下，兵种 / 名字一局里不变）
+    static readonly Dictionary<string, bool> far = new(StringComparer.Ordinal);
+    static readonly Dictionary<IntPtr, bool> listed = new();
 
     /// 有没有门开着的定义（NpcGuard 的快速出口）
     internal static bool AnyOpen => anyOpen;
@@ -102,6 +111,8 @@ static class RaidNpcs
         autoHoldUntil = 0f;
         npcs.Clear();
         ignored.Clear();
+        far.Clear();
+        listed.Clear();
         anyOpen = false;
         nextScan = 0f;
         NpcTalk.End("raid ended");
@@ -116,9 +127,10 @@ static class RaidNpcs
         {
             var world = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
             var me = world?.MainPlayer;
-            if (me == null) { Park(); return; }
-            if (Time.unscaledTime >= nextScan) { nextScan = Time.unscaledTime + ScanEvery; Scan(world); AutoScan(world, me); }
+            if (world == null || me == null && !Room.Headless) { Park(); return; }   // 专用主机没有自己的玩家，兵照认
+            if (Time.unscaledTime >= nextScan) { nextScan = Time.unscaledTime + ScanEvery; Scan(world); if (!Room.Headless) AutoScan(world, me); }
             NpcTalk.Tick(me);
+            if (Room.Headless) return;   // 专用主机没有玩家，不出「按 F」、不自动开口
             // 刚替玩家开过口：入口先别动（原生开对话屏可能晚一两帧，这时准星扫过别的 NPC 会把入口改成那一条的节点）
             if (Time.unscaledTime < autoHoldUntil) return;
             if (NpcTalk.Active || me.HealthController?.IsAlive != true) Park(); else Aim();
@@ -140,16 +152,21 @@ static class RaidNpcs
         var seen = new HashSet<IntPtr>();
         foreach (var p in alive)
         {
-            if (p == null || !p.IsAI || ignored.Contains(p.Pointer)) continue;
+            if (p == null || !Candidate(p) || ignored.Contains(p.Pointer)) continue;
             seen.Add(p.Pointer);
             if (npcs.TryGetValue(p.Pointer, out var n)) Reselect(n);
             else if (!Recognize(p, out n)) continue;
-            if (n.Def.Open) NpcGuard.Latch(n.Bot.BotsGroup, n.Bot);
+            if (n.Bot == null) continue;   // 客机：中立、被惹都由房主管
+            if (n.Def.Open || Room.Crowded && OpenFor(n.Bot)) NpcGuard.Latch(n.Bot.BotsGroup, n.Bot);
             NpcGuard.Watch(p);
         }
         NpcGuard.WatchGroups(world);
         foreach (var key in new List<IntPtr>(npcs.Keys)) if (!seen.Contains(key)) npcs.Remove(key);
+        if (Room.Crowded) Announce(world);
     }
+
+    /// 可能是 NPC 的：场上的兵；客机上兵都是影子、不算 AI，只看房主说的那几个
+    static bool Candidate(Player p) => Room.Joined ? far.ContainsKey(p.ProfileId ?? "") : p.IsAI;
 
     static void RefreshGates(GameWorld world)
     {
@@ -158,7 +175,7 @@ static class RaidNpcs
         {
             // done / undone：门的任务里这些目标都打勾了 / 都还没打勾（读现场进度），都没写就不看
             d.Open = RaidTriggers.GatesOpen(d.Gate, world) && StorySpawns.Objectives(d.Gate?.RequiresQuestId, d.Done, d.Undone, world);
-            anyOpen |= d.Open;
+            anyOpen |= d.Open || Room.Crowded && Room.AnyNpc(d.Id);
         }
     }
 
@@ -166,60 +183,75 @@ static class RaidNpcs
     static bool Recognize(Player p, out Npc n)
     {
         n = null;
-        var bot = p.AIData?.BotOwner;
-        if (bot?.Profile == null) return false;   // 还没刷好，下一轮再认
-        var def = FindDef(bot, openOnly: false);
+        var bot = Room.Joined ? null : p.AIData?.BotOwner;
+        if (!Room.Joined && bot?.Profile == null) return false;   // 还没刷好，下一轮再认
+        var def = FindDef(p.Profile);
         if (def == null) { ignored.Add(p.Pointer); return false; }
         n = new Npc { Player = p, Bot = bot, Def = def };
         npcs[p.Pointer] = n;
-        Plugin.L.LogInfo($"VisitAPI: raid NPC {Name(bot)} ({def.Kind} {def.Who}, {def.Source}) recognised; condition {(def.Open ? "met" : "not met yet")}.");
+        Plugin.L.LogInfo($"VisitAPI: raid NPC {n.Name} ({def.Kind} {def.Who}, {def.Source}) recognised; condition {(def.Open ? "met" : "not met yet")}.");
         return true;
     }
 
     /// 已经认出的兵每轮重挑定义：同一个兵写了好几条时「门开着的第一条」说了算（后来才开门的那条也要能用上）
     static void Reselect(Npc n)
     {
-        var d = FindDef(n.Bot, openOnly: false);
+        var d = FindDef(n.Player.Profile);
         if (d == null || d == n.Def) return;
         n.Def = d;
         if (offered == n) offered = null;   // 入口按新定义重填（商人 / 起点 / 提示语）
-        Plugin.L.LogInfo($"VisitAPI: raid NPC {Name(n.Bot)} now uses {d.Kind} {d.Who} ({d.Source}); condition {(d.Open ? "met" : "not met")}.");
+        Plugin.L.LogInfo($"VisitAPI: raid NPC {n.Name} now uses {d.Kind} {d.Who} ({d.Source}); condition {(d.Open ? "met" : "not met")}.");
     }
 
-    /// 这个兵对得上的定义：门开着的优先（同一个兵写了好几条时）；openOnly 只找门开着的
-    static Def FindDef(BotOwner bot, bool openOnly)
+    /// 这个兵对得上的定义：门开着的优先（同一个兵写了好几条时）
+    static Def FindDef(Profile profile)
     {
-        if (bot.Profile?.Info == null) return null;
+        if (profile?.Info == null) return null;
         Def first = null;
         foreach (var d in All())
         {
-            if (d.Auto || !Matches(d, bot)) continue;   // 自动开口的不出「按 F」（AutoScan 自己找人）
+            if (d.Auto || !Matches(d, profile)) continue;   // 自动开口的不出「按 F」（AutoScan 自己找人）
             if (d.Open) return d;
-            if (!openOnly) first ??= d;
+            first ??= d;
         }
         return first;
     }
 
     /// 这个兵是不是这一条说的人（刷兵条目 id / 兵种 / 名字）
-    static bool Matches(Def d, BotOwner bot)
+    static bool Matches(Def d, Profile profile)
     {
-        var info = bot.Profile?.Info;
+        var info = profile?.Info;
         if (info == null) return false;
         var who = d.Kind == "role" ? (info.Settings != null ? info.Settings.Role.ToString() : "")
-            : d.Kind == "name" ? info.Nickname ?? "" : StorySpawns.EntryOf(bot.Profile.Id) ?? "";
+            : d.Kind == "name" ? info.Nickname ?? "" : StorySpawns.EntryOf(profile.Id) ?? "";
         return string.Equals(d.Who, who.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
-    /// 建组那一刻（Scan 还没扫到）NpcGuard 按组的第一只问：门开着的定义里有没有他
+    /// 门开着的定义里有没有他（联机时队友那边门开着的也算）：建组那一刻 Scan 还没扫到，NpcGuard 按组的第一只来问
     internal static bool OpenFor(BotOwner initial)
     {
-        try { return anyOpen && initial?.Profile != null && FindDef(initial, openOnly: true) != null; }
+        try { return anyOpen && initial?.Profile?.Info != null && All().Exists(d => !d.Auto && (d.Open || Room.Crowded && Room.AnyNpc(d.Id)) && Matches(d, initial.Profile)); }
         catch { return false; }
+    }
+
+    /// 场上能聊、和这条任务有关的人（刷出他的条目 / 他这一条的门写的是这条任务）。动态地图标点用
+    internal static List<Player> For(string questId, GameWorld world)
+    {
+        var list = new List<Player>();
+        foreach (var n in npcs.Values)
+            if (n.Def.Open && Alive(n.Player) && (n.Def.Gate.RequiresQuestId == questId || StorySpawns.QuestOf(n.Player.ProfileId, world) == questId)) list.Add(n.Player);
+        return list;
     }
 
     internal static string Name(BotOwner bot)
     {
-        try { return bot?.Profile?.Info?.Nickname ?? "?"; }
+        try { return Name(bot?.Profile); }
+        catch { return "?"; }
+    }
+
+    static string Name(Profile profile)
+    {
+        try { return profile?.Info?.Nickname ?? "?"; }
         catch { return "?"; }
     }
 
@@ -243,8 +275,57 @@ static class RaidNpcs
     {
         if (bot?.Profile?.Info == null) return false;
         foreach (var d in All())
-            if (d.Forgiving && Matches(d, bot)) return true;
+            if (d.Forgiving && Matches(d, bot.Profile)) return true;
         return false;
+    }
+
+    // ───────────────────────── 联机 ─────────────────────────
+
+    /// 客机报给房主：门开着的条目，一行一个、前面加 *（房主据此让那一组对大家中立）
+    internal static string OpenIds()
+    {
+        var sb = new StringBuilder();
+        foreach (var d in All())
+            if (d.Open && d.Id != null) sb.Append('*').Append(d.Id).Append('\n');
+        return sb.ToString();
+    }
+
+    /// 房主：场上哪几个兵是 NPC（自动开口的也算），一行一个：档案 id、哪条刷出来的、这会儿能不能聊
+    static void Announce(GameWorld world)
+    {
+        var sb = new StringBuilder();
+        foreach (var p in world.AllAlivePlayersList)
+        {
+            var bot = p != null && p.IsAI ? p.AIData?.BotOwner : null;
+            if (bot?.Profile?.Info == null) continue;
+            if (!listed.TryGetValue(p.Pointer, out var npc)) listed[p.Pointer] = npc = All().Exists(d => Matches(d, bot.Profile));
+            if (npc) sb.Append(p.ProfileId).Append('\t').Append(StorySpawns.EntryOf(p.ProfileId)).Append('\t').Append(Talkable(bot) ? 1 : 0).Append('\n');
+        }
+        Room.TellBots(sb.ToString());
+    }
+
+    /// 客机：记下房主说的（Announce 写的那几行）
+    internal static void Learn(string table)
+    {
+        far.Clear();
+        foreach (var line in table.Split('\n'))
+        {
+            var f = line.Split('\t');
+            if (f.Length < 3) continue;
+            far[f[0]] = f[2] == "1";
+            if (f[1].Length > 0) StorySpawns.Learn(f[0], f[1]);
+        }
+    }
+
+    /// 房主：队友和这个兵开始说话了。趴着蹲守的不动，别的站住看着他；BOSS 保底也照按 F 那一下算
+    internal static void TalkTo(string profileId, Player who)
+    {
+        var bot = Singleton<GameWorld>.Instance?.GetAlivePlayerByProfileID(profileId)?.AIData?.BotOwner;
+        if (bot == null) return;
+        NpcGuard.Latch(bot.BotsGroup, bot);
+        if (!StoryPerch.Has(bot)) NpcTalk.Begin(bot, who);
+        Plugin.L.LogInfo($"VisitAPI: raid NPC {Name(bot)}: {Name(who.Profile)} is talking to them.");
+        StoryKeep.Talking(StorySpawns.EntryOf(profileId));
     }
 
     // ───────────────────────── 准星 → 「按 F」 ─────────────────────────
@@ -260,8 +341,8 @@ static class RaidNpcs
         var bestAlong = float.MaxValue;
         foreach (var n in npcs.Values)
         {
-            if (!n.Def.Open || (n.Bot.Position - o).sqrMagnitude > (n.Def.Reach + 2f) * (n.Def.Reach + 2f) || !Talkable(n)) continue;
-            var (along, perp, near) = RaySegment(o, d, n.Bot.Position + Vector3.up * 0.15f, NpcTalk.Head(n.Player) + Vector3.up * 0.12f);
+            if (!n.Def.Open || (n.At - o).sqrMagnitude > (n.Def.Reach + 2f) * (n.Def.Reach + 2f) || !Talkable(n)) continue;
+            var (along, perp, near) = RaySegment(o, d, n.At + Vector3.up * 0.15f, NpcTalk.Head(n.Player) + Vector3.up * 0.12f);
             if (along > n.Def.Reach || perp > BodyRadius || along >= bestAlong) continue;
             if (Physics.Linecast(o, near, LayersMaskController.HighPolyWithTerrainMask)) continue;
             best = n;
@@ -271,9 +352,14 @@ static class RaidNpcs
         else Offer(best, o, d);
     }
 
-    static bool Talkable(Npc n)
+    /// 这会儿能不能聊；客机上听房主的
+    static bool Talkable(Npc n) =>
+        n.Bot != null ? Talkable(n.Bot) : Room.Joined && Alive(n.Player) && far.TryGetValue(n.Player.ProfileId, out var free) && free;
+
+    /// 活着、没被惹、没在交火
+    static bool Talkable(BotOwner bot)
     {
-        try { return !n.Bot.IsDead && !NpcGuard.IsProvoked(n.Bot) && !NpcTalk.SawEnemy(n.Bot, out _); }
+        try { return !bot.IsDead && !NpcGuard.IsProvoked(bot) && !NpcTalk.SawEnemy(bot, out _); }
         catch { return false; }
     }
 
@@ -319,7 +405,7 @@ static class RaidNpcs
         ep._interactionDistanceSqr = n.Def.Reach * n.Def.Reach;
         if (n.Announced) return;
         n.Announced = true;
-        Plugin.L.LogInfo($"VisitAPI: raid NPC {Name(n.Bot)} in reach, interaction offered ({n.Def.Trader} <{n.Def.Node}>).");
+        Plugin.L.LogInfo($"VisitAPI: raid NPC {n.Name} in reach, interaction offered ({n.Def.Trader} <{n.Def.Node}>).");
     }
 
     /// 照 RaidTriggers.MakeDialogPoint：先关着挂组件、层 22（Interactive）、0.5 米小碰撞体、填字段、再打开
@@ -363,7 +449,7 @@ static class RaidNpcs
         {
             if (!d.Auto || d.Fired || !d.Open || !StoryEvents.Has(d.AutoOn)) continue;
             var n = AutoTarget(world, d, me);
-            if (n == null || TriggerAuto.ScreenBusy(inRaid: true)) continue;
+            if (n == null || TriggerAuto.ScreenBusy(inRaid: true) || Room.Occupied(d.Point)) continue;   // 队友正在和他说这一段：等他说完
             AutoOpen(n, me);
             return;
         }
@@ -375,13 +461,14 @@ static class RaidNpcs
         var eye = me.Position + Vector3.up * 1.5f;
         foreach (var p in world.AllAlivePlayersList)
         {
-            var bot = p != null && p.IsAI ? p.AIData?.BotOwner : null;
-            if (bot?.Profile == null || !Matches(d, bot)) continue;
+            if (p == null || !Candidate(p)) continue;
+            var bot = Room.Joined ? null : p.AIData?.BotOwner;
+            if (!Room.Joined && bot?.Profile == null || !Matches(d, p.Profile)) continue;
             var n = new Npc { Player = p, Bot = bot, Def = d };
             var head = NpcTalk.Head(p);
             if (!Talkable(n) || (head - eye).sqrMagnitude > d.AutoWithin * d.AutoWithin) continue;
             if (Physics.Linecast(eye, head, LayersMaskController.HighPolyWithTerrainMask)) continue;
-            NpcGuard.Latch(bot.BotsGroup, bot);
+            if (bot != null) NpcGuard.Latch(bot.BotsGroup, bot);
             return n;
         }
         return null;
@@ -392,6 +479,7 @@ static class RaidNpcs
     static void AutoOpen(Npc n, Player me)
     {
         n.Def.Fired = true;
+        Room.WatchOpen(() => n.Def.Fired = false);   // 联机：被队友抢先了就过一会再开
         TriggerAuto.MarkOpened();
         if (go == null && !Make()) return;
         Configure(n);
@@ -402,13 +490,13 @@ static class RaidNpcs
         try
         {
             var owner = me.gameObject.GetComponent(Il2CppType.Of<GamePlayerOwner>())?.TryCast<GamePlayerOwner>();
-            if (owner == null) { Plugin.L.LogWarning($"VisitAPI: raid NPC {Name(n.Bot)}: the player's GamePlayerOwner was not found; could not start talking by itself."); return; }
+            if (owner == null) { Plugin.L.LogWarning($"VisitAPI: raid NPC {n.Name}: the player's GamePlayerOwner was not found; could not start talking by itself."); return; }
             ep.InteractionStates(owner);
             ep._InteractionStates_b__9_0();
-            Plugin.L.LogInfo($"VisitAPI: raid NPC {Name(n.Bot)} starts talking by itself ({n.Def.Source}) at {n.Def.Trader} <{n.Def.Node}>"
+            Plugin.L.LogInfo($"VisitAPI: raid NPC {n.Name} starts talking by itself ({n.Def.Source}) at {n.Def.Trader} <{n.Def.Node}>"
                 + (n.Def.AutoOn != null ? $", after '{n.Def.AutoOn}'." : "."));
         }
-        catch (Exception e) { Plugin.L.LogWarning($"VisitAPI: raid NPC {Name(n.Bot)}: starting the dialogue by itself failed, it won't retry this raid: {e.GetBaseException().Message}"); }
+        catch (Exception e) { Plugin.L.LogWarning($"VisitAPI: raid NPC {n.Name}: starting the dialogue by itself failed, it won't retry this raid: {e.GetBaseException().Message}"); }
     }
 
     static bool Ours(RaidDialogEntryPoint p)
@@ -428,10 +516,16 @@ static class RaidNpcs
                 if (!Ours(entryPoint ?? __instance) || lastOffered == null) return;
                 var n = lastOffered;
                 DialogStartPatches.Expect(n.Def.Point);
+                if (n.Bot == null)
+                {
+                    Room.Ask("talk", n.Player.ProfileId);
+                    Plugin.L.LogInfo($"VisitAPI: raid NPC {n.Name}: dialogue opens at {n.Def.Trader} <{n.Def.Node}>; the host holds them still.");
+                    return;
+                }
                 // 趴着蹲守的同伴对话时不动，不叫 NpcTalk（它会让兵站住、放低枪、转身看玩家）
                 var perched = StoryPerch.Has(n.Bot);
                 if (!perched) NpcTalk.Begin(n.Bot);
-                Plugin.L.LogInfo($"VisitAPI: raid NPC {Name(n.Bot)}: dialogue opens at {n.Def.Trader} <{n.Def.Node}>" + (perched ? "; she keeps lying where she is." : "."));
+                Plugin.L.LogInfo($"VisitAPI: raid NPC {n.Name}: dialogue opens at {n.Def.Trader} <{n.Def.Node}>" + (perched ? "; she keeps lying where she is." : "."));
                 // BOSS 保底：按 F 说话那一刻，StoryKeep 看守的那一组少了人就整组换新（StoryKeep 自己看门开没开）
                 StoryKeep.Talking(StorySpawns.EntryOf(n.Bot.Profile?.Id));
             }

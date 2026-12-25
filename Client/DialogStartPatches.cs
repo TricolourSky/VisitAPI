@@ -61,6 +61,7 @@ static class DialogStartPatches
         {
             try
             {
+                Room.Opened();
                 var id = (entryPoint ?? __instance)?._pointId;
                 if (!RaidTriggers.IsDialogPoint(id)) return;   // 原生的对话点不管
                 pending = id;

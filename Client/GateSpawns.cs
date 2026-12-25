@@ -18,10 +18,11 @@ static class GateSpawns
     const float RetryAfter = 90f;
     const int MaxRetries = 3;
 
-    /// 进战局：取这张图的 open 条目并预生成档案。⚠️ 必须排在 StorySpawns.Begin 之后（它开局会清刷兵队列）
+    /// 进战局：取这张图的 open 条目并预生成档案。⚠️ 必须排在 StorySpawns.Begin 之后（它开局会清刷兵队列）。进别人房间的不管（归房主）
     public static void Begin(GameWorld world)
     {
         Clear();
+        if (Room.Joined) return;
         entries.AddRange(StorySpawns.OpenEntries(world?.LocationId));
         if (entries.Count == 0) return;
         var warm = 0;
@@ -42,23 +43,24 @@ static class GateSpawns
         next = 0f;
     }
 
-    /// 每 0.5 秒看一次门，开着就放兵
+    /// 每 0.5 秒看一次门，开着就放兵。联机：房间里谁的门开着都算（Whose），房主自己倒下了队友的照算
     public static void Tick(GameWorld world)
     {
         if (entries.Count == 0 || Time.unscaledTime < next) return;
         next = Time.unscaledTime + 0.5f;
-        var me = world?.MainPlayer;
-        if (me == null || me.HealthController?.IsAlive != true || !RaidTriggers.ZonesLive) return;
+        var alive = world?.MainPlayer?.HealthController?.IsAlive == true;
+        if (!alive && !Room.Crowded || !RaidTriggers.ZonesLive && !Room.Headless) return;   // 专用主机没有触发区，不等
         foreach (var e in entries)
         {
             var retry = fired.TryGetValue(e, out var f);
             if (retry && !RetryDue(e, f)) continue;
-            if (!StorySpawns.QuestOk(e, world, out _) || !StorySpawns.HoursOk(e, world)) continue;
+            var me = StorySpawns.Whose(e, world, out _);
+            if (me == null || !StorySpawns.HoursOk(e, world)) continue;
             fired[e] = (Time.unscaledTime, retry ? f.retries + 1 : 0);
             Plugin.L.LogInfo(retry ? $"VisitAPI: story spawn {e}: none of them is on the map {RetryAfter:0} s after spawning and its gate is still open; spawning again ({f.retries + 1}/{MaxRetries})."
                 : $"VisitAPI: story spawn {e}: its gate is open, spawning.");
             // 冲向玩家的要知道冲谁；写死了位置、不冲的照写的点放；别的按玩家这时的位置和视线挑点
-            StorySpawns.Fire(world, e.Id, me.Position, e.HasAt && !e.Attack ? null : me, null);
+            StorySpawns.Fire(world, e.Id, me.Position, e.HasAt && !e.Attack ? null : me, null, me);
         }
     }
 

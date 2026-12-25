@@ -101,7 +101,7 @@ static partial class EscortFollow
             Plugin.L.LogInfo($"VisitAPI: companion {m.Name} guides the player along route '{e.Lead.Route}' ({e.Lead.Points.Count} points, "
                 + $"waits when the player is {e.Lead.Wait:0} m behind, goes on within {e.Lead.Resume:0} m; fights within {e.Lead.Range:0} m"
                 + (e.Lead.Meet ? "; walks over to the player first if they have not met)." : ")."));
-            StoryEvents.SetVar(e.Lead.ArrivedVar, 0, $"{e.Id}: she has not reached the end of her route this raid");
+            StoryEvents.SetVar(e, e.Lead.ArrivedVar, 0, $"{e.Id}: she has not reached the end of her route this raid");
             return true;
         }
         return false;
@@ -190,7 +190,7 @@ static partial class EscortFollow
     static bool LeadReady(Mate m)
     {
         var L = m.Lead;
-        if (RaidCompanion.DialogOpen() || NpcTalk.IsWith(m.Bot) || Far(m.Bot) > L.S.Wait) return false;
+        if (Room.InDialog(owner) || NpcTalk.IsWith(m.Bot) || Far(m.Bot) > L.S.Wait) return false;
         if (!LeadDone(L)) return false;
         L.Started = true;
         L.Met = true;
@@ -208,7 +208,7 @@ static partial class EscortFollow
         if (L.DoneAskedAt == Time.time) return L.DoneNow;
         L.DoneAskedAt = Time.time;
         var world = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
-        return L.DoneNow = StorySpawns.ObjectivesDone(L.E, L.S.Done, world);
+        return L.DoneNow = StorySpawns.LeadDone(L.E, owner, world);
     }
 
     /// 还没出发：站住、看着玩家。写了 meet 的先看要不要走到玩家身边
@@ -223,7 +223,7 @@ static partial class EscortFollow
     static bool LeadMeet(Mate m)
     {
         var L = m.Lead;
-        if (L.Met || RaidCompanion.DialogOpen() || NpcTalk.IsWith(m.Bot)) return false;
+        if (L.Met || Room.InDialog(owner) || NpcTalk.IsWith(m.Bot)) return false;
         if (LeadDone(L)) { L.Met = true; return false; }
         var far = Far(m.Bot);
         if (!L.MeetLogged && far > MeetGap + 1f)
@@ -340,7 +340,7 @@ static partial class EscortFollow
         Park(m);
         L.Finished = true;
         Plugin.L.LogInfo($"VisitAPI: companion {m.Name} finished leading along route '{L.S.Route}' ({why}), {Far(m.Bot):0} m from the player.");
-        StoryEvents.SetVar(L.S.ArrivedVar, 1, $"{L.E.Id}: she reached the end of her route");
+        StoryEvents.SetVar(L.E, L.S.ArrivedVar, 1, $"{L.E.Id}: she reached the end of her route");
         StoryEvents.Raise(L.E.Id + ".arrived");
     }
 

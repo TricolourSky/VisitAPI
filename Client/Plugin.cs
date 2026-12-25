@@ -10,7 +10,7 @@ namespace VisitAPI.Client;
 /// VisitAPI 5.0 客户端插件入口（BepInEx 6 / IL2CPP，EFT 1.3）。剧情骨架（对话状态机、任务、章节、日记、变量）是原生的，由服务端把数据放进原生表；插件只补原生做不到 / 没有入口的部分：
 /// 自定义坐标的触发点（RaidTriggers 等）、自定义商人的访问入口（VisitPatches / VisitLoading / ChapterTalkButton / DialogStartRouter / TalkBadge）、对话的表现（DialogueBackdrop / DialogueAudio / DialogueScene / NarrationBox / ChoiceWindow）、AI 队友和战局 NPC（Escort* / RaidNpcs / NpcTalk）、藏身处角色（HideoutCast / PoseRig）。
 /// 每个功能一个类，各自挂补丁、各自兜住异常，挂不上只影响它自己（见 ApplyPatches）。
-[BepInPlugin(Guid, "TricolourSky-VisitAPI", "1.4.0")]
+[BepInPlugin(Guid, "TricolourSky-VisitAPI", "1.4.1")]
 public sealed class Plugin : BasePlugin
 {
     /// ⚠️ 三处必须一样：这里、服务端 ModMetadata、SP MOD 页面上填的。设置文件也按它起名（BepInEx\config\com.sora.visitapi.cfg）。

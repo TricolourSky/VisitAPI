@@ -4,7 +4,7 @@
 
 给 SPT 用的剧情框架：把作者写的**内容包**注入游戏原生的剧情系统。任务、商人对话、剧情章节、日记、存档变量，都编成 EFT 1.3 自带的数据，走游戏自己的 NarrateSystem；原生做不到的少数几样（按自定义坐标放的对话点、对话里的视频背景这类）由客户端插件补上。
 
-> 适用：**SPT 5.0.0**（EFT 1.3.5）· 客户端插件 + 服务端模组 + 剧本编辑器 · 当前版本 **1.4.0**
+> 适用：**SPT 5.0.0**（EFT 1.3.5）· 客户端插件 + 服务端模组 + 剧本编辑器 · 当前版本 **1.4.1**
 >
 > 还在用 SPT 4.1.x，请装 [1.3.7](https://github.com/TricolourSky/VisitAPI/releases/tag/V1.3.7)。
 
@@ -52,10 +52,11 @@
 
 **前提**：SPT 5.0.0（EFT 1.3.5.48982），不依赖别的模组。只有编辑器另外要 .NET 10 桌面运行时（.NET Desktop Runtime 10，x64，[下载](https://dotnet.microsoft.com/download/dotnet/10.0)）—— SPT 自己用不到它，没装的话双击编辑器会弹 .NET 的下载提示。
 
-从 [Releases](https://github.com/TricolourSky/VisitAPI/releases) 下载 `VisitAPI-1.4.0.zip`，关掉游戏和 SPT 服务端，解压到游戏根目录（`BepInEx` 和 `SPT_Runtime` 所在的那一层），会得到：
+从 [Releases](https://github.com/TricolourSky/VisitAPI/releases) 下载 `VisitAPI-1.4.1.zip`，关掉游戏和 SPT 服务端，解压到游戏根目录（`BepInEx` 和 `SPT_Runtime` 所在的那一层），会得到：
 
 ```
 BepInEx\plugins\VisitAPI\VisitAPI.Client.dll    客户端插件
+BepInEx\plugins\VisitAPI\VisitAPI.Fika.dll      联机用，装了 FIKA 才会加载
 SPT_Runtime\user\mods\VisitAPI-Server\
     VisitAPI-Server.dll                         服务端模组
     packs\                                      内容包放这里，一个包一个文件夹
@@ -66,9 +67,8 @@ VisitAPI.Editor.exe                             剧本编辑器（写剧情才�
 VisitAPI 本身不带剧情，装完看不到变化是正常的。
 
 - **装内容包**：把包的文件夹放进 `packs\`，然后**重启 SPT 服务端、再开游戏**。服务端只在启动时读一次内容包；游戏一打开就把对话、触发点这些表读一遍（图片、声音第一次用到时才去取）。
-- **撤内容包**：关掉服务端和游戏，把文件夹从 `packs\` 拿走。注意两点：
-  - 包里带了自己的物品（`items\`）的话，先把这些物品从存档里清掉（仓库、任务仓库、邮件附件）。SPT 读到不认识的物品会读档失败。
-  - 包里的任务留在存档里的记录（包括添加包自动造的隐藏任务），下次用这个存档登录游戏时 SPT 会自己清掉。
+- **撤内容包**：关掉服务端和游戏，把文件夹从 `packs\` 拿走。
+  - 存档照常能用。SPT 5.0 会把这个包的任务、物品和邮件单独收起来，装回来再还给你。保险起见，先备份一次 `SPT_Runtime\user\profiles\`。
 - **编辑器**：放在游戏根目录（它从自己的位置找游戏）。双击打开，默认开自己的窗口（要 WebView2 运行时，没有就用浏览器打开），只在本机 `127.0.0.1` 上，关掉窗口就退出。先点顶栏的「内容包」牌子选一个内容包（对话、章节、任务、提示窗四页用的是同一个包），对话页读写的就是这个包的剧本。新建一个包：在牌子的下拉卡里点「＋ 新建内容包…」、填个名字，编辑器会建好文件夹和一份最小的 `pack.json`，并换过去。编辑器自己的设置、日志和备份放在 `%LOCALAPPDATA%\VisitAPI Editor\` 里（每个游戏目录一个文件夹，「介绍」页最后一行能直接打开），游戏根目录只留这一个 exe；删编辑器时想清干净，就把这个文件夹和 `%TEMP%\.net\VisitAPI.Editor\` 一起删。
 - **从 4.1 升级**：4.1 的剧本在编辑器「对话」页点「打开」，选「从 4.1.6 导入…」就能转成新写法；4.1 的任务和章节不会跟着转换，要在编辑器里重新做。4.1 用的 EFT11 附加包，5.0 不用装。
 
@@ -229,7 +229,7 @@ VisitAPI 只负责把名字交给游戏，不做「录音变嘴型」。
 
 ## 已知问题
 
-- **FIKA**：自己玩或者当主机可以用。加入别人的房间还没有完整适配，战局里的剧情角色和刷兵以主机的进度为准。
+- **FIKA**：进同一局的每台电脑都要装客户端插件（`BepInEx\plugins\VisitAPI` 文件夹），专用主机（headless）那份游戏也要。内容包只放在服务端。AI 队友只在自己一个人玩、或者自己当房主的局里跟来；加入别人的房间、专用主机开的局都不会来。
 - **部分内容还要手写**：战局角色、剧情刷兵、藏身处角色和剧情道具，编辑器里还没有入口，目前只能照现成的包改。
 
 ## 从源码构建
@@ -239,13 +239,15 @@ VisitAPI 只负责把名字交给游戏，不做「录音变嘴型」。
 ```
 dotnet build Client\VisitAPI.Client.csproj -c Release -p:GameDir=<SPT 目录>
 dotnet build Server\VisitAPI.Server.csproj -c Release -p:SptDir=<SPT 目录>\SPT_Runtime
+dotnet build Fika\VisitAPI.Fika.csproj -c Release -p:GameDir=<SPT 目录>
 ```
 
-编完会直接把 DLL 拷进游戏目录；只编不拷，加 `-p:SkipDeploy=true`。
+最后一个是联机用的小插件，那份游戏里要先装好 FIKA。编完会直接把 DLL 拷进游戏目录；只编不拷，加 `-p:SkipDeploy=true`。
 
 | 文件夹 | 是什么 |
 |---|---|
 | `Client\` | 客户端插件（BepInEx 6，IL2CPP） |
+| `Fika\` | 和 FIKA 联机时收发消息，装了 FIKA 才由客户端插件加载 |
 | `Server\` | 服务端模组 |
 | `Compiler\` | `.dlg` 剧本的编译器。[编辑器](https://github.com/TricolourSky/VisitAPI-Editor)编译时用的也是这份源码 |
 | `tools\DlgConvert\` | 把 4.1 的剧本转成新写法，编辑器的导入用的就是它 |

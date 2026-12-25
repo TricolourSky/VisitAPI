@@ -4,7 +4,7 @@
 
 A story framework for SPT: it injects the **content packs** authors write into the game's native story system. Quests, trader dialogue, story chapters, notes and profile variables are all built into EFT 1.3's own data and run on the game's own NarrateSystem; the few things the stock game can't do (dialogue points at custom coordinates, video backgrounds in dialogue and the like) are filled in by the client plugin.
 
-> For: **SPT 5.0.0** (EFT 1.3.5) · client plugin + server mod + script editor · current version **1.4.0**
+> For: **SPT 5.0.0** (EFT 1.3.5) · client plugin + server mod + script editor · current version **1.4.1**
 >
 > Still on SPT 4.1.x? Use [1.3.7](https://github.com/TricolourSky/VisitAPI/releases/tag/V1.3.7).
 
@@ -52,10 +52,11 @@ A story framework for SPT: it injects the **content packs** authors write into t
 
 **Requirements**: SPT 5.0.0 (EFT 1.3.5.48982). No other mods are needed. Only the editor also needs the .NET 10 Desktop Runtime (x64, [download](https://dotnet.microsoft.com/download/dotnet/10.0)), which SPT itself doesn't use; without it, double-clicking the editor brings up .NET's download prompt.
 
-Download `VisitAPI-1.4.0.zip` from [Releases](https://github.com/TricolourSky/VisitAPI/releases), close the game and the SPT server, and extract it into the game's root folder (the one that holds `BepInEx` and `SPT_Runtime`). You get:
+Download `VisitAPI-1.4.1.zip` from [Releases](https://github.com/TricolourSky/VisitAPI/releases), close the game and the SPT server, and extract it into the game's root folder (the one that holds `BepInEx` and `SPT_Runtime`). You get:
 
 ```
 BepInEx\plugins\VisitAPI\VisitAPI.Client.dll    client plugin
+BepInEx\plugins\VisitAPI\VisitAPI.Fika.dll      co-op part, only loads when Fika is installed
 SPT_Runtime\user\mods\VisitAPI-Server\
     VisitAPI-Server.dll                         server mod
     packs\                                      content packs go here, one folder each
@@ -66,9 +67,8 @@ VisitAPI.Editor.exe                             script editor (only needed to wr
 VisitAPI has no story of its own, so it's normal to see no change at this point.
 
 - **Installing a content pack**: put its folder in `packs\`, then **restart the SPT server, then the game**. The server reads content packs once, at startup; the game reads the dialogue and trigger tables as it starts (pictures and sounds are fetched the first time they're used).
-- **Removing a content pack**: close the server and the game, and take the folder out of `packs\`. Two things to watch:
-  - If the pack brings its own items (`items\`), clear those items out of the profile first (stash, quest stash, mail attachments). SPT fails to load a profile holding items it doesn't know.
-  - Records of the pack's quests left in the profile (including the hidden quests that add-on packs make) are cleaned up by SPT the next time that profile logs in.
+- **Removing a content pack**: close the server and the game, and take the folder out of `packs\`.
+  - The profile keeps working. SPT 5.0 sets the pack's quests, items and mail aside and gives them back if you put the pack in again. To be safe, back up `SPT_Runtime\user\profiles\` first.
 - **The editor**: keep it in the game's root folder (it finds the game from its own location). Double-click it: by default it opens in its own window (this needs the WebView2 runtime; without it, it opens in your browser), it listens only on this machine (`127.0.0.1`), and it quits when you close the window. First pick a content pack on the **Content pack** plate in the top bar (the Dialogue, Chapters, Quests and Hints pages share one pack); the Dialogue page reads and writes that pack's scripts. To start a new pack, choose **+ New content pack…** in the plate's card and give it a name: the editor creates the folders and a minimal `pack.json`, and switches to it. The editor keeps its own settings, logs and backups in `%LOCALAPPDATA%\VisitAPI Editor\` (one folder per game folder; the last row of the About page opens it), so the game's root folder holds only the exe. To remove the editor completely, delete that folder and `%TEMP%\.net\VisitAPI.Editor\` too.
 - **Upgrading from 4.1**: for 4.1 scripts, press **Open** on the editor's Dialogue page and choose **Import from 4.1.6…** to convert them to the new syntax. 4.1 quests and chapters are not converted; you need to rebuild them in the editor. The EFT11 add-on is for 4.1 only.
 
@@ -229,7 +229,7 @@ Need coordinates for a trigger point? Press **F11** in the hideout or in a raid,
 
 ## Known issues
 
-- **Fika**: playing solo or hosting works. Joining someone else's raid isn't fully supported yet, and story characters and spawns in the raid follow the host's progress.
+- **Fika**: every machine that joins the raid needs the client plugin (the folder `BepInEx\plugins\VisitAPI`), a headless host included. Content packs only go on the server. AI teammates only come along when you play alone or host the raid yourself, not in raids you join or raids run by a headless host.
 - **Some content is still written by hand**: raid characters, scripted spawns, hideout characters and story items have no page in the editor yet. For now, use an existing pack as a reference.
 
 ## Build from source
@@ -239,13 +239,15 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) an
 ```
 dotnet build Client\VisitAPI.Client.csproj -c Release -p:GameDir=<your SPT folder>
 dotnet build Server\VisitAPI.Server.csproj -c Release -p:SptDir=<your SPT folder>\SPT_Runtime
+dotnet build Fika\VisitAPI.Fika.csproj -c Release -p:GameDir=<your SPT folder>
 ```
 
-The build copies the DLLs into the game folder; add `-p:SkipDeploy=true` to build without copying.
+The last one is the small co-op part and needs Fika installed in that folder. The build copies the DLLs into the game folder; add `-p:SkipDeploy=true` to build without copying.
 
 | Folder | What it is |
 |---|---|
 | `Client\` | client plugin (BepInEx 6, IL2CPP) |
+| `Fika\` | co-op messages for Fika; loaded by the client plugin only when Fika is installed |
 | `Server\` | server mod |
 | `Compiler\` | the `.dlg` script compiler; the [editor](https://github.com/TricolourSky/VisitAPI-Editor) is built with this same source |
 | `tools\DlgConvert\` | converts 4.1 scripts to the new syntax; the editor's import uses it |

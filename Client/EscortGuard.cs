@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using Comfort.Common;
 using EFT;
 using HarmonyLib;
@@ -10,59 +9,57 @@ using Il2CppInterop.Runtime.InteropTypes;
 namespace VisitAPI.Client;
 
 /// 同伴的敌我：同伴组对真人一律盟友、同伴之间盟友；对玩家有敌意的 AI 组与同伴互为敌人（同一阵营不互打）；对玩家中立的剧情 NPC 与同伴互为中立。这一局没有同伴就直接放行。
-/// ⚠️ 原生按 BotHostilityService 的规则逐条判（对真人 IHostilityRulePlayer、对 AI IHostilityRuleBot，第一条给出结果的说了算，还会周期性重算），所以给两套规则类的每个 EvaluateHostility 都挂前缀；死了的对象照原生（盖掉会对着尸体打）。
+/// ⚠️ 原生按 BotHostilityService 的规则逐条判（对真人 30 条、对 AI 21 条），第一条给出结果的说了算 → 前缀只挂两张表的第一条（CheckDeadTargetHostilityRule：对象死没死），我们在它这里给出结果，后面的就不再问；死了的对象照原生（盖掉会对着尸体打）。
+/// ⚠️ 别给每条规则都挂：原生每帧把所有组 × 所有人重判一遍，28 个人时一帧要绕进来七八千次、2 毫秒多。
 /// ⚠️ 不能挂 BotHostilityService.EvaluateHostility：它回 16 字节结构体，IL2CPP 上 Harmony 挂这种方法风险大。兜底：AddEnemyAction 对同伴组 + 真人拦下，Reconcile 每 5 秒对账让对不上的组重算。
 static class EscortGuard
 {
     /// 对账时让别的组重算，日志最多这么久记一次
     const float LogEvery = 30f;
     static float nextLog;
+    static bool orderChecked;
 
-    /// 给两套敌我规则和 AddEnemyAction 挂前缀。
+    /// 给第一条敌我规则（对真人、对 AI 各一个方法）和 AddEnemyAction 挂前缀。
     public static void Apply(Harmony harmony)
     {
-        var humans = PatchRules(harmony, typeof(IHostilityRulePlayer), typeof(PlayerHostilityData), nameof(PlayerRulePrefix));
-        var bots = PatchRules(harmony, typeof(IHostilityRuleBot), typeof(BotHostilityData), nameof(BotRulePrefix));
+        var humans = PatchFirstRule(harmony, typeof(PlayerHostilityData), new HarmonyMethod(typeof(EscortGuard), nameof(PlayerRulePrefix)));
+        var bots = PatchFirstRule(harmony, typeof(BotHostilityData), new HarmonyMethod(typeof(EscortGuard), nameof(BotRulePrefix)));
         try
         {
             harmony.Patch(AccessTools.Method(typeof(BotGroupHostility), nameof(BotGroupHostility.AddEnemyAction)),
                 prefix: new HarmonyMethod(typeof(EscortGuard), nameof(AddEnemyPrefix)));
         }
         catch (Exception e) { Plugin.L.LogWarning("VisitAPI: could not guard BotGroupHostility.AddEnemyAction: " + e.GetBaseException().Message); }
-        Plugin.L.LogInfo($"VisitAPI: AI teammates: {humans} player and {bots} AI hostility rule(s) patched.");
-        if (humans == 0) Plugin.L.LogError("VisitAPI: no player hostility rule could be patched; AI teammates may shoot the player.");
+        if (humans && bots) Plugin.L.LogInfo("VisitAPI: AI teammates: the game's first hostility rule is hooked (players and AI).");
+        if (!humans) Plugin.L.LogError("VisitAPI: the player hostility rule could not be patched; AI teammates may shoot the player.");
     }
 
-    static int PatchRules(Harmony harmony, Type rule, Type target, string prefixName)
+    /// 给第一条规则里判这类对象的那个方法挂前缀。NpcGuard 也用。
+    internal static bool PatchFirstRule(Harmony harmony, Type target, HarmonyMethod prefix)
     {
-        var prefix = new HarmonyMethod(typeof(EscortGuard), prefixName);
-        var n = 0;
-        foreach (var m in RuleMethods(rule, target))
+        try
         {
-            try { harmony.Patch(m, prefix: prefix); n++; }
-            catch (Exception e) { Plugin.L.LogWarning($"VisitAPI: could not patch hostility rule {m.DeclaringType?.Name}: {e.GetBaseException().Message}"); }
+            harmony.Patch(AccessTools.Method(typeof(CheckDeadTargetHostilityRule), nameof(CheckDeadTargetHostilityRule.EvaluateHostility),
+                new[] { typeof(BotGroupInnerHostilityData), target }), prefix: prefix);
+            return true;
         }
-        return n;
-    }
-
-    /// 实现这套规则接口的类判这类对象的方法（同一个方法只挂一次：子类没重写就挂到声明它的那个类上）。NpcGuard 也用。
-    internal static IEnumerable<MethodInfo> RuleMethods(Type rule, Type target)
-    {
-        var args = new[] { typeof(BotGroupInnerHostilityData), target };
-        var seen = new HashSet<Type>();
-        foreach (var t in Types(rule.Assembly))
+        catch (Exception e)
         {
-            if (t == null || t.IsInterface || t.IsAbstract || t.Name == "Il2CppProxy" || !rule.IsAssignableFrom(t)) continue;
-            var m = t.GetMethod("EvaluateHostility", BindingFlags.Instance | BindingFlags.Public, null, args, null);
-            if (m == null || m.IsAbstract || m.DeclaringType == null || !seen.Add(m.DeclaringType)) continue;
-            yield return m.DeclaringType == t ? m : AccessTools.DeclaredMethod(m.DeclaringType, m.Name, args) ?? m;
+            Plugin.L.LogWarning($"VisitAPI: could not patch the game's first hostility rule ({target.Name}): {e.GetBaseException().Message}");
+            return false;
         }
     }
 
-    static IEnumerable<Type> Types(Assembly a)
+    /// 它真的还是第一条吗：游戏更新以后换了顺序，前面那条会抢着判，日志里报出来（开一次游戏看一次）。NpcGuard 也用。
+    internal static void CheckOrder(BotsGroup g)
     {
-        try { return a.GetTypes(); }
-        catch (ReflectionTypeLoadException e) { return e.Types.Where(t => t != null); }
+        var rules = g?.BotGroupHostility?._botHostilityService;
+        if (orderChecked || rules == null) return;
+        orderChecked = true;
+        string Name(object rule) => ((Il2CppObjectBase)rule).Cast<Il2CppSystem.Object>().GetIl2CppType().Name;
+        string player = Name(rules.hostilityRulePlayer[0]), bot = Name(rules.hostilityRuleBot[0]);
+        if (player != nameof(CheckDeadTargetHostilityRule) || bot != nameof(CheckDeadTargetHostilityRule))
+            Plugin.L.LogError($"VisitAPI: the game's first hostility rule changed (players: {player}, AI: {bot}); it may decide about AI teammates and raid NPCs before VisitAPI does.");
     }
 
     // ───────────────────────── 补丁 ─────────────────────────
@@ -146,7 +143,11 @@ static class EscortGuard
 
     static void Recalculate(BotsGroup g)
     {
-        try { g?.BotGroupHostility?.UpdateHostilityStatusForAllPlayers(); }
+        try
+        {
+            g?.BotGroupHostility?.UpdateHostilityStatusForAllPlayers();
+            CheckOrder(g);
+        }
         catch (Exception e) { Warn("refresh", "could not re-evaluate a group's hostility: " + e.GetBaseException().Message); }
     }
 

@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    VisitAPI 的联机小插件：只收发消息，剧情逻辑都在 VisitAPI.Client（Room.cs）。
+    装了 FIKA 才会被加载（Client\FikaLink.cs），所以本体不依赖 FIKA；要编它，游戏里得先装好 FIKA。
+    ⚠️ 不带 -p:SkipDeploy=true 编译会把 DLL 直接拷进游戏的插件目录（本体那个工程也一样）。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>VisitAPI.Fika</AssemblyName>
+    <RootNamespace>VisitAPI.Fika</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <Optimize>true</Optimize>
+    <Version>1.4.1</Version>
+    <GameDir Condition="'$(GameDir)' == ''">D:\SPT</GameDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Client\VisitAPI.Client.csproj" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\plugins\Fika\Fika.Core.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\core\0Harmony.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\core\Il2CppInterop.Runtime.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\interop\Il2Cppmscorlib.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\interop\UnityEngine.CoreModule.dll" Private="false" />
+    <!-- RaidDialogEntryPoint、Player（FIKA 的接口签名里用到） -->
+    <Reference Include="$(GameDir)\BepInEx\interop\Assembly-CSharp.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\interop\Comfort.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\interop\Comfort.Unity.dll" Private="false" />
+    <Reference Include="$(GameDir)\BepInEx\interop\DissonanceVoip.dll" Private="false" />
+  </ItemGroup>
+
+  <Target Name="Deploy" AfterTargets="Build" Condition="Exists('$(GameDir)\BepInEx') And '$(SkipDeploy)' != 'true'">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(GameDir)\BepInEx\plugins\VisitAPI" />
+    <Message Importance="high" Text="已部署: VisitAPI.Fika.dll -> $(GameDir)\BepInEx\plugins\VisitAPI" />
+  </Target>
+
+</Project>
